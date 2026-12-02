@@ -299,6 +299,18 @@ fn render_png(
 }
 
 impl FigApi for LiveApi {
+    fn show_status(&self, status: fig_api::ExtensionStatus) {
+        let Some(handle) = crate::app::handle() else { return };
+        handle.update_if(move |app, _| {
+            match app.extensions.iter_mut().find(|s| s.extension == status.extension) {
+                Some(old) if *old == status => return false,
+                Some(old) => *old = status,
+                None => app.extensions.push(status),
+            }
+            true
+        });
+    }
+
     fn status(&self) -> Result<Status> {
         on_ui(|app, _| {
             let opening = app.loading.as_ref().map(|l| l.name.clone());

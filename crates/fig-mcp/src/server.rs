@@ -18,6 +18,7 @@ use rmcp::transport::streamable_http_server::{
 use tower_service::Service;
 
 use crate::endpoint;
+use crate::monitor::Monitor;
 use crate::tools::FigServer;
 
 pub fn spawn(api: Arc<dyn FigApi>) {
@@ -34,18 +35,28 @@ pub fn spawn(api: Arc<dyn FigApi>) {
 }
 
 async fn listen(api: Arc<dyn FigApi>) {
+    let monitor = Monitor::new(api.clone());
     let port = endpoint::port();
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
-        Err(e) => return eprintln!("fig mcp: can't listen on 127.0.0.1:{port} (another Fig may serve it): {e}"),
+        Err(e) => {
+            eprintln!("fig mcp: can't listen on 127.0.0.1:{port}: {e}");
+            return monitor.failed(format!("port {port} is in use (is another Fig open?)"));
+        }
     };
     let token = match endpoint::publish(port) {
-        Ok(e) => Arc::new(format!("Bearer {}", e.token)),
-        Err(e) => return eprintln!("fig mcp: can't write {}: {e}", endpoint::info_path().display()),
+        Ok(e) => {
+            monitor.serving(e.url);
+            Arc::new(format!("Bearer {}", e.token))
+        }
+        Err(e) => {
+            eprintln!("fig mcp: can't write {}: {e}", endpoint::info_path().display());
+            return monitor.failed(format!("couldn't write {}: {e}", endpoint::info_path().display()));
+        }
     };
     let config = StreamableHttpServerConfig::default().enforce_origin_validation();
     let mcp = StreamableHttpService::new(
-        move || Ok(FigServer::new(api.clone())),
+        move || Ok(FigServer::new(api.clone(), monitor.clone())),
         Arc::new(LocalSessionManager::default()),
         config,
     );

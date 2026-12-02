@@ -247,7 +247,32 @@ pub struct TrackChange {
 }
 
 /// What a running Fig lets other code read and do.
+/// How an extension is doing, shown in the window's title bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtensionStatus {
+    /// The extension's `name()`: a newer status replaces its older one.
+    pub extension: &'static str,
+    pub light: Light,
+    /// A word or two beside the light.
+    pub label: String,
+    /// The tooltip: where to reach it and what it did last.
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    /// Running, waiting for work.
+    Ready,
+    /// Doing something for someone right now.
+    Busy,
+    /// Not running: the detail says why.
+    Failed,
+}
+
 pub trait FigApi: Send + Sync {
+    /// Shows `status` in the window, replacing what the same extension showed before.
+    fn show_status(&self, status: ExtensionStatus);
+
     // the app and its projects
     fn status(&self) -> Result<Status>;
     fn list_projects(&self) -> Result<Vec<ProjectInfo>>;

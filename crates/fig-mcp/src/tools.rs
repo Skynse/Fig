@@ -11,6 +11,8 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::monitor::Monitor;
+
 const INSTRUCTIONS: &str = "Fig is a video editor for short vertical reels. These tools drive the Fig window that's \
 open on the user's screen: they see what it shows, and every edit goes through its undo history.\n\
 Start with `status`; open a project with `list_projects` and `open_project`. `get_timeline` gives the ids every \
@@ -24,6 +26,7 @@ type Reply = Result<CallToolResult, ErrorData>;
 #[derive(Clone)]
 pub struct FigServer {
     api: Arc<dyn FigApi>,
+    monitor: Arc<Monitor>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -49,8 +52,8 @@ fn value(v: serde_json::Value) -> fig_api::Result<Value> {
 }
 
 impl FigServer {
-    pub fn new(api: Arc<dyn FigApi>) -> FigServer {
-        FigServer { api, tool_router: Self::tool_router() }
+    pub fn new(api: Arc<dyn FigApi>, monitor: Arc<Monitor>) -> FigServer {
+        FigServer { api, monitor, tool_router: Self::tool_router() }
     }
 
     /// Runs a blocking API call off the async thread.
@@ -693,5 +696,21 @@ impl ServerHandler for FigServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("fig", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+
+    /// Every call goes through the router as usual; the window's title bar shows it while it runs.
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        let who = context
+            .peer
+            .peer_info()
+            .map(|i| i.client_info.title.clone().unwrap_or_else(|| i.client_info.name.clone()))
+            .unwrap_or_else(|| "An agent".into());
+        let _running = self.monitor.begin(who, request.name.to_string());
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(call).await
     }
 }
