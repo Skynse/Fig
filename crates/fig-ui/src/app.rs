@@ -103,6 +103,8 @@ pub struct AppState {
     pub pending_new_project: Option<String>,
     /// The window's size when an edge grip drag began.
     pub resize_origin: Option<(f32, f32)>,
+    /// What each running extension last said about itself (the title bar shows it).
+    pub extensions: Vec<fig_api::ExtensionStatus>,
 }
 
 impl AppState {
@@ -136,6 +138,7 @@ impl AppState {
             field_apply: None,
             drop_hover: false,
             resize_origin: None,
+            extensions: Vec::new(),
             lib_drag: None,
             pending_new_project: None,
             preferences,

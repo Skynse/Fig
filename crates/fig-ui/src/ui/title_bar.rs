@@ -126,6 +126,28 @@ fn caption(i: &'static rune::Icon, size: f32, close: bool, t: &Tokens) -> El {
         .child(icon(i, size).color(t.text_secondary))
 }
 
+/// An extension's light and name (MCP: green when agents can connect, blue while one works, red when it can't
+/// run), with what it's doing in the tooltip.
+fn extension_status(s: &fig_api::ExtensionStatus, t: &Tokens) -> El {
+    let light = match s.light {
+        fig_api::Light::Ready => hex("#4caf7d"),
+        fig_api::Light::Busy => t.accent,
+        fig_api::Light::Failed => t.danger,
+    };
+    row()
+        .h(26.0)
+        .px(9.0)
+        .gap(6.0)
+        .mr(4.0)
+        .radius(8.0)
+        .hover(t.chip_bg)
+        .center_y()
+        .no_window_drag()
+        .help(s.detail.clone())
+        .child(el().w(7.0).h(7.0).radius(3.5).fill(light))
+        .child(text(s.label.clone()).font(font(11.0, 600.0)).color(t.text_muted))
+}
+
 pub fn title_bar(app: &AppState, t: &Tokens) -> El {
     let left = row()
         .gap(2.0)
@@ -147,7 +169,7 @@ pub fn title_bar(app: &AppState, t: &Tokens) -> El {
         _ => row().inert().child(text("fig").font(font(13.0, 400.0)).color(t.text_muted)),
     };
 
-    let mut right = row().gap(4.0).pr(6.0).center_y();
+    let mut right = row().gap(4.0).pr(6.0).center_y().children(app.extensions.iter().map(|s| extension_status(s, t)));
     if let (Route::Editor, Some(e)) = (app.route, app.editor.as_ref()) {
         let active = app.jobs.active();
         right = right
