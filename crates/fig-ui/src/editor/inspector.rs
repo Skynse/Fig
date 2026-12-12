@@ -58,7 +58,7 @@ pub fn collapsed(t: &Tokens) -> El {
     col().w_full().h_full().pt(10.0).items_center().child(
         widgets::icon_button(&icons::CHEVRON_LEFT, 14.0, 28.0, t)
             .help("Show the inspector (Ctrl+2)")
-            .on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::Inspector, tx)),
+            .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::Inspector, tx)),
     )
 }
 
@@ -106,7 +106,7 @@ pub fn view(app: &AppState, e: &Editor, t: &Tokens) -> El {
         .child(
             widgets::icon_button(&icons::CHEVRON_RIGHT, 14.0, 26.0, t)
                 .help("Hide the inspector (Ctrl+2)")
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::Inspector, tx)),
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::Inspector, tx)),
         );
     let mut body = col().w_full().h_full().padding(12.0).gap(6.0).child(header).child(widgets::rule(t));
     if e.ed.selection.is_empty() || facets.is_empty() {

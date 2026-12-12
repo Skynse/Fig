@@ -172,7 +172,7 @@ pub fn title_bar(app: &AppState, t: &Tokens) -> El {
     if let (Route::Editor, Some(e)) = (app.route, app.editor.as_ref()) {
         let active = app.jobs.active();
         right = right
-            .child(bar_button(&icons::LAYOUT_GRID, "All projects (Ctrl+W)", false, t).on_press_tx(|s: &mut AppState, tx: &mut Tx| s.close_project(tx)))
+            .child(bar_button(&icons::LAYOUT_GRID, "All projects (Ctrl+W)", false, t).on_press(|s: &mut AppState, tx: &mut Tx| s.close_project(tx)))
             .child(
                 bar_button(&icons::LIST_CHECKS, "Export jobs", false, t)
                     .children((active > 0).then(|| {
@@ -187,10 +187,10 @@ pub fn title_bar(app: &AppState, t: &Tokens) -> El {
                     }))
                     .on_press(|s: &mut AppState| s.dialog = Some(crate::dialogs::Dialog::Jobs)),
             )
-            .child(bar_button(&icons::PANEL_LEFT, "Media panel (Ctrl+1)", !e.panels.left_collapsed, t).on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            .child(bar_button(&icons::PANEL_LEFT, "Media panel (Ctrl+1)", !e.panels.left_collapsed, t).on_press(|s: &mut AppState, tx: &mut Tx| {
                 crate::commands::actions::run(s, Command::MediaPanel, tx)
             }))
-            .child(bar_button(&icons::PANEL_RIGHT, "Inspector (Ctrl+2)", !e.panels.right_collapsed, t).on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            .child(bar_button(&icons::PANEL_RIGHT, "Inspector (Ctrl+2)", !e.panels.right_collapsed, t).on_press(|s: &mut AppState, tx: &mut Tx| {
                 crate::commands::actions::run(s, Command::Inspector, tx)
             }))
             .child(
@@ -207,14 +207,14 @@ pub fn title_bar(app: &AppState, t: &Tokens) -> El {
                     .no_window_drag()
                     .child(icon(&icons::UPLOAD, 14.0).color(t.on_accent))
                     .child(text("Export").font(font(13.0, 600.0)).color(t.on_accent))
-                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::Export, tx)),
+                    .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::Export, tx)),
             );
     }
     if !crate::ui::window_edges::decorated() {
         right = right
-        .child(caption(&icons::MINUS, 14.0, false, t).on_press_tx(|_: &mut AppState, tx: &mut Tx| tx.minimize()))
-        .child(caption(&icons::SQUARE, 12.0, false, t).on_press_tx(|_: &mut AppState, tx: &mut Tx| tx.toggle_maximized()))
-        .child(caption(&icons::X, 14.0, true, t).on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::Exit, tx)));
+        .child(caption(&icons::MINUS, 14.0, false, t).on_press(|_: &mut AppState, tx: &mut Tx| tx.minimize()))
+        .child(caption(&icons::SQUARE, 12.0, false, t).on_press(|_: &mut AppState, tx: &mut Tx| tx.toggle_maximized()))
+        .child(caption(&icons::X, 14.0, true, t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::Exit, tx)));
     }
 
     row()

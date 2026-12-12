@@ -33,4 +33,4 @@ chrono = { workspace = true }
 indexmap = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 cpal = { version = "0.18", optional = true, features = ["pulseaudio"] }
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe80fd98886ee7ab16969385f33f19bdf5a36b87", features = ["native-file-dialog", "tooling"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "4bc140b2710847b29f66b175ecc4600e63d363f1", features = ["native-file-dialog", "tooling"] }

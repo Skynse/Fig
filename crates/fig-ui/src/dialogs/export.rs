@@ -291,7 +291,7 @@ pub fn view(app: &AppState, s: &ExportState, t: &Tokens) -> El {
                         .fill(hex(if colour.is_empty() { "#5f9cf8" } else { &colour }))
                         .border(1.0, t.border)
                         .help("Pick the ranges of this colour · Shift-click adds them")
-                        .on_press_tx(move |a: &mut AppState, tx: &mut Tx| {
+                        .on_press(move |a: &mut AppState, tx: &mut Tx| {
                             let add = tx.mods().shift;
                             if let Some(s) = state(a) {
                                 for c in &mut s.chapters {
@@ -454,7 +454,7 @@ pub fn view(app: &AppState, s: &ExportState, t: &Tokens) -> El {
                 )
                 .child(
                     widgets::button("Browse…", Kind::Normal, t)
-                        .on_press_tx(|a: &mut AppState, tx: &mut Tx| browse(a, tx)),
+                        .on_press(|a: &mut AppState, tx: &mut Tx| browse(a, tx)),
                 ),
         );
     let problem = validate(app, s);

@@ -88,8 +88,8 @@ pub fn view(app: &AppState, t: &Tokens) -> El {
         .gap(16.0)
         .center_y()
         .child(text("Projects").font(font(16.0, 600.0)).color(t.text_primary).grow(1.0))
-        .child(widgets::button("Import Project…", Kind::Normal, t).w(148.0).on_press_tx(|s: &mut AppState, tx: &mut Tx| import_dialog(s, tx)))
-        .child(widgets::button("+ New Project", Kind::Primary, t).w(148.0).on_press_tx(|s: &mut AppState, _tx: &mut Tx| new_project(s)));
+        .child(widgets::button("Import Project…", Kind::Normal, t).w(148.0).on_press(|s: &mut AppState, tx: &mut Tx| import_dialog(s, tx)))
+        .child(widgets::button("+ New Project", Kind::Primary, t).w(148.0).on_press(|s: &mut AppState, _tx: &mut Tx| new_project(s)));
     let mut root = col().w_full().grow(1.0).min_h(0.0).child(header);
     if h.projects.is_empty() {
         return root.child(
@@ -177,7 +177,7 @@ pub fn view(app: &AppState, t: &Tokens) -> El {
         items = items.child(
             card.key(format!("home.card.{}", p.id))
                 .cursor(Cursor::Pointer)
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| s.open_project(&id, tx))
+                .on_press(move |s: &mut AppState, tx: &mut Tx| s.open_project(&id, tx))
                 .on_secondary_press(move |s: &mut AppState, at: rune::PointerPress, _tx: &mut Tx| project_menu(s, &menu_id, at.x, at.y)),
         );
     }

@@ -142,7 +142,7 @@ pub fn view(app: &AppState, e: &Editor, t: &Tokens) -> El {
         .child(
             widgets::icon_button(&icons::CHEVRON_LEFT, 14.0, 26.0, t)
                 .help("Hide this panel (Ctrl+1)")
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::MediaPanel, tx)),
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::MediaPanel, tx)),
         );
     let content = match tab {
         Tab::Media => media_tab(app, e, t),
@@ -374,7 +374,7 @@ fn media_tab(app: &AppState, e: &Editor, t: &Tokens) -> El {
         .w_full()
         .gap(6.0)
         .child(search(e, "Search media", t).grow(1.0))
-        .child(widgets::icon_button(&icons::PLUS, 14.0, 30.0, t).help("Import media (Ctrl+I)").on_press_tx(|_: &mut AppState, tx: &mut Tx| crate::editor::media::import_dialog(tx)))
+        .child(widgets::icon_button(&icons::PLUS, 14.0, 30.0, t).help("Import media (Ctrl+I)").on_press(|_: &mut AppState, tx: &mut Tx| crate::editor::media::import_dialog(tx)))
         .child(widgets::icon_button(&icons::ELLIPSIS, 14.0, 30.0, t).key("lib.media.more").on_press(|s: &mut AppState| {
             let items = vec![Item::new("Collect sources into the project folder", |s, _| crate::dialogs::collect_sources(s))];
             crate::ui::menu::open_below(s, "lib.media.more", items);
@@ -768,7 +768,7 @@ fn effects_tab(e: &Editor, t: &Tokens) -> El {
                 .gap(6.0)
                 .child(search(e, "Search effects", t).grow(1.0))
                 .child(widgets::icon_button(&icons::PLUS, 14.0, 30.0, t).key("lib.fx.new").help("Build a new effect from nodes").on_press(|s: &mut AppState| crate::editor::graph::open(s, None)))
-                .child(widgets::icon_button(&icons::IMPORT, 14.0, 30.0, t).help("Import an effect file").on_press_tx(|_s: &mut AppState, tx: &mut Tx| import_graph(tx))),
+                .child(widgets::icon_button(&icons::IMPORT, 14.0, 30.0, t).help("Import an effect file").on_press(|_s: &mut AppState, tx: &mut Tx| import_graph(tx))),
         )
         .child(widgets::dropdown("lib.fx.category", pick, t).w_full().on_press(|s: &mut AppState| {
             let items = EFFECT_CATEGORIES
@@ -936,7 +936,7 @@ fn marker_row(e: &Editor, loc: &fig_edit::MarkerLocation, sub: String, t: &Token
         .center_y()
         .child(el().w(4.0).h(30.0).ml(6.0).radius(2.0).fill(hex(if m.color.is_empty() { "#ffd60a" } else { &m.color })))
         .child(col().grow(1.0).min_w(0.0).child(text(name).font(font(12.0, 600.0)).color(t.text_primary).truncate()).child(text(sub).font(font(11.0, 400.0)).color(t.text_muted).truncate()))
-        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
             let mods = tx.mods();
             if let Some(e) = s.editor.as_mut() {
                 e.ed.select_marker(&id, mods.cmd, mods.shift, None);
@@ -1057,12 +1057,12 @@ fn markers_tab(e: &Editor, t: &Tokens) -> El {
         .grow(1.0)
         .min_h(0.0)
         .gap(8.0)
-        .child(widgets::button("Export marked ranges", Kind::Primary, t).key("lib.export_ranges").help("Save each range marker as its own video").on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::ExportRanges, tx)))
+        .child(widgets::button("Export marked ranges", Kind::Primary, t).key("lib.export_ranges").help("Save each range marker as its own video").on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::ExportRanges, tx)))
         .child(search(e, "Search markers", t))
         .child(
             row()
                 .gap(6.0)
-                .child(widgets::button("+ Point", Kind::Normal, t).help("Add a bookmark at the playhead (M)").on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::AddMarker, tx)))
+                .child(widgets::button("+ Point", Kind::Normal, t).help("Add a bookmark at the playhead (M)").on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::AddMarker, tx)))
                 .child(widgets::button("+ Range", Kind::Normal, t).help("Add a range that starts at the playhead").on_press(|s: &mut AppState| {
                     if let Some(e) = s.editor.as_mut() {
                         let at = e.playhead;
@@ -1083,7 +1083,7 @@ fn markers_tab(e: &Editor, t: &Tokens) -> El {
                         e.ed.selection.select_markers(ids, None);
                     }
                 }))
-                .child(widgets::button("Delete selected", Kind::Ghost, t).h(24.0).on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::DeleteMarker, tx))),
+                .child(widgets::button("Delete selected", Kind::Ghost, t).h(24.0).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, crate::commands::Command::DeleteMarker, tx))),
         )
         .child(widgets::button("Split video at markers", Kind::Normal, t).help("Split video on all tracks at selected marker positions. Linked audio follows; all cuts undo together.").on_press(split_at_markers))
         .child(widgets::note("Ctrl-click to toggle · Shift-click for a range · Delete to remove", t))
@@ -1124,7 +1124,7 @@ fn captions_tab(app: &AppState, e: &Editor, t: &Tokens) -> El {
         row()
             .gap(6.0)
             .child(widgets::button("Auto captions…", Kind::Primary, t).help("Write what is said on the timeline as captions").on_press(|s: &mut AppState| crate::dialogs::captions::open(s)))
-            .child(widgets::button("Export…", Kind::Normal, t).help("Save the captions as SRT subtitles or a TXT transcript").on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::dialogs::export_captions(s, tx))),
+            .child(widgets::button("Export…", Kind::Normal, t).help("Save the captions as SRT subtitles or a TXT transcript").on_press(|s: &mut AppState, tx: &mut Tx| crate::dialogs::export_captions(s, tx))),
     );
     if tracks.is_empty() {
         return c.child(
