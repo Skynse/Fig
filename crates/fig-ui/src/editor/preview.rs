@@ -461,8 +461,8 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
     let center = row()
         .gap(2.0)
         .center_y()
-        .child(small(&icons::SKIP_BACK, "Go to the start (Home)", t).on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoStart, tx)))
-        .child(small(&icons::STEP_BACK, "Previous frame (Left)", t).on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameBack, tx)))
+        .child(small(&icons::SKIP_BACK, "Go to the start (Home)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoStart, tx)))
+        .child(small(&icons::STEP_BACK, "Previous frame (Left)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameBack, tx)))
         .child(
             el().w(30.0)
                 .h(30.0)
@@ -474,8 +474,8 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
                 .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 15.0).color(t.text_primary))
                 .on_press(crate::editor::toggle_play),
         )
-        .child(small(&icons::STEP_FORWARD, "Next frame (Right)", t).on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameForward, tx)))
-        .child(small(&icons::SKIP_FORWARD, "Go to the end (End)", t).on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoEnd, tx)))
+        .child(small(&icons::STEP_FORWARD, "Next frame (Right)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameForward, tx)))
+        .child(small(&icons::SKIP_FORWARD, "Go to the end (End)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoEnd, tx)))
         .child(
             el().w(28.0)
                 .h(28.0)
@@ -484,7 +484,7 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
                 .center()
                 .help("Loop playback (Ctrl+L)")
                 .child(icon(&icons::REPEAT, 14.0).color(if e.loop_playback { t.accent } else { t.text_secondary }))
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::Loop, tx)),
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::Loop, tx)),
         );
     let quality = app.playback.quality();
     let right = row()

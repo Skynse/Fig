@@ -167,7 +167,7 @@ fn card(items: &[Item], path: Vec<usize>, min_w: f32, t: &Tokens) -> El {
                 });
                 if *enabled {
                     let p = here.clone();
-                    r = r.hover(hex("#323640")).press(hex("#3a3f4a")).on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                    r = r.hover(hex("#323640")).press(hex("#3a3f4a")).on_press(move |s: &mut AppState, tx: &mut Tx| {
                         if let Some(action) = action_at(s, &p) {
                             s.popup = None;
                             action(s, tx);

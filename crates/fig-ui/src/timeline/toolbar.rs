@@ -138,7 +138,7 @@ fn cmd_button(app: &AppState, i: &'static rune::Icon, tip: &str, command: Comman
     let tip = if hint.is_empty() { tip.to_string() } else { format!("{tip} ({hint})") };
     let b = widgets::icon_button(i, 18.0, 34.0, t).help(tip);
     if enabled {
-        b.on_press_tx(move |s: &mut AppState, tx: &mut Tx| actions::run(s, command, tx))
+        b.on_press(move |s: &mut AppState, tx: &mut Tx| actions::run(s, command, tx))
     } else {
         b.opacity(0.35)
     }
@@ -205,10 +205,10 @@ fn toolbar(app: &AppState, e: &Editor, t: &Tokens) -> El {
         .child(el().w(12.0))
         .child(
             tool(&icons::PANEL_BOTTOM, "Main track magnet: clips on the main track stay end to end", doc.main_track_magnet, t)
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::Magnet, tx)),
+                .on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::Magnet, tx)),
         )
         .child(
-            tool(&icons::MAGNET, "Snapping (N)", e.ed.snap.magnetic, t).on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::Snapping, tx)),
+            tool(&icons::MAGNET, "Snapping (N)", e.ed.snap.magnetic, t).on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::Snapping, tx)),
         )
         .child(
             tool(&icons::LOCATE_FIXED, "Follow the playhead while playing (panning by hand pauses it until the next play)", app.preferences.playback.follow_playhead, t).on_press(|s: &mut AppState| {
@@ -225,8 +225,8 @@ fn toolbar(app: &AppState, e: &Editor, t: &Tokens) -> El {
     let right = row()
         .gap(4.0)
         .center_y()
-        .child(widgets::button("Fit sequence", Kind::Normal, t).h(28.0).on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ZoomFit, tx)))
-        .child(widgets::icon_button(&icons::ZOOM_OUT, 15.0, 30.0, t).help("Zoom out (Ctrl+-)").on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ZoomOut, tx)))
+        .child(widgets::button("Fit sequence", Kind::Normal, t).h(28.0).on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ZoomFit, tx)))
+        .child(widgets::icon_button(&icons::ZOOM_OUT, 15.0, 30.0, t).help("Zoom out (Ctrl+-)").on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ZoomOut, tx)))
         .child(
             el().w(110.0).child(widgets::slider(
                 "tl.zoom",
@@ -244,10 +244,10 @@ fn toolbar(app: &AppState, e: &Editor, t: &Tokens) -> El {
             )),
         )
         .child(text(if e.tl.pps < 1.0 { format!("{:.1}%", e.tl.pps) } else { format!("{:.0}%", e.tl.pps) }).font(font(11.0, 400.0)).color(t.text_muted).min_w(44.0))
-        .child(widgets::icon_button(&icons::ZOOM_IN, 15.0, 30.0, t).help("Zoom in (Ctrl++)").on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ZoomIn, tx)))
-        .child(widgets::icon_button(&icons::FOLD_VERTICAL, 13.0, 30.0, t).help("Shorter tracks").on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ShorterTracks, tx)))
-        .child(widgets::icon_button(&icons::ROWS_3, 13.0, 30.0, t).help("Fit tracks").on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::FitTracks, tx)))
-        .child(widgets::icon_button(&icons::UNFOLD_VERTICAL, 13.0, 30.0, t).help("Taller tracks").on_press_tx(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::TallerTracks, tx)))
+        .child(widgets::icon_button(&icons::ZOOM_IN, 15.0, 30.0, t).help("Zoom in (Ctrl++)").on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ZoomIn, tx)))
+        .child(widgets::icon_button(&icons::FOLD_VERTICAL, 13.0, 30.0, t).help("Shorter tracks").on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::ShorterTracks, tx)))
+        .child(widgets::icon_button(&icons::ROWS_3, 13.0, 30.0, t).help("Fit tracks").on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::FitTracks, tx)))
+        .child(widgets::icon_button(&icons::UNFOLD_VERTICAL, 13.0, 30.0, t).help("Taller tracks").on_press(|s: &mut AppState, tx: &mut Tx| actions::run(s, Command::TallerTracks, tx)))
         .child(
             widgets::button(crate::editor::beats::button_label(e), Kind::Normal, t).key("tl.beats").h(28.0).help("Preview beat or kick markers, then apply them").on_press(|s: &mut AppState| {
                 if let Some(e) = s.editor.as_mut() {

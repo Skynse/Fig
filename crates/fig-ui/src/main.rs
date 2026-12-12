@@ -52,6 +52,13 @@ fn on_key(app: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     handled
 }
 
+fn window_options() -> WindowOptions {
+    let mut options = WindowOptions::default();
+    options.borderless = !ui::window_edges::decorated();
+    options.min_size = Some((ui::theme::WINDOW_MIN_W, ui::theme::WINDOW_MIN_H));
+    options
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--uninstall") {
         desktop::remove_from_app_menu();
@@ -85,7 +92,7 @@ fn main() {
         .on_modifiers(|s: &mut AppState, mods: rune::Mods, _tx: &mut Tx| s.mods = mods)
         // the window manager's close can't wait for an answer: keep the changes
         .on_close(|s: &mut AppState, _tx: &mut Tx| s.close_project_quietly())
-        .window_options(WindowOptions { borderless: !ui::window_edges::decorated(), min_size: Some((ui::theme::WINDOW_MIN_W, ui::theme::WINDOW_MIN_H)), ..Default::default() });
+        .window_options(window_options());
     app::set_handle(app.handle());
     app.run();
 }
