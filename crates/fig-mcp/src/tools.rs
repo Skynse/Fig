@@ -11,7 +11,7 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::monitor::Monitor;
+use crate::monitor::{Monitor, Session};
 
 const INSTRUCTIONS: &str = "Fig is a video editor for short vertical reels. These tools drive the Fig window that's \
 open on the user's screen: they see what it shows, and every edit goes through its undo history.\n\
@@ -27,6 +27,8 @@ type Reply = Result<CallToolResult, ErrorData>;
 pub struct FigServer {
     api: Arc<dyn FigApi>,
     monitor: Arc<Monitor>,
+    /// The agent this server talks to (one per session); dropped with the session, when it disconnects.
+    session: Arc<Session>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -53,7 +55,8 @@ fn value(v: serde_json::Value) -> fig_api::Result<Value> {
 
 impl FigServer {
     pub fn new(api: Arc<dyn FigApi>, monitor: Arc<Monitor>) -> FigServer {
-        FigServer { api, monitor, tool_router: Self::tool_router() }
+        let session = Arc::new(monitor.session());
+        FigServer { api, monitor, session, tool_router: Self::tool_router() }
     }
 
     /// Runs a blocking API call off the async thread.
@@ -698,18 +701,19 @@ impl ServerHandler for FigServer {
             .with_instructions(INSTRUCTIONS)
     }
 
+    /// The agent has connected: the window's title bar shows it from now until the session ends.
+    async fn on_initialized(&self, context: rmcp::service::NotificationContext<rmcp::RoleServer>) {
+        let who = context.peer.peer_info().map(|i| i.client_info.title.clone().unwrap_or(i.client_info.name.clone()));
+        self.session.connected(who.unwrap_or_else(|| "An agent".into()));
+    }
+
     /// Every call goes through the router as usual; the window's title bar shows it while it runs.
     async fn call_tool(
         &self,
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
-        let who = context
-            .peer
-            .peer_info()
-            .map(|i| i.client_info.title.clone().unwrap_or_else(|| i.client_info.name.clone()))
-            .unwrap_or_else(|| "An agent".into());
-        let _running = self.monitor.begin(who, request.name.to_string());
+        let _running = self.monitor.begin(self.session.who(), request.name.to_string());
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(call).await
     }
