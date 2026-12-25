@@ -152,7 +152,7 @@ pub fn title_bar(app: &AppState, t: &Tokens) -> El {
         .gap(2.0)
         .pl(12.0)
         .center_y()
-        .child(icon(&crate::ui::logo::FIG, 22.0).mr(10.0))
+        .child(icon(&crate::ui::logo::FIG_MONO, 22.0).mr(10.0))
         .child(menu_button("File", t, file_menu))
         .child(menu_button("Edit", t, edit_menu))
         .child(menu_button("View", t, view_menu))
