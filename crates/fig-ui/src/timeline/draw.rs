@@ -51,9 +51,13 @@ fn build_canvas(app: &AppState, e: &Editor, t: &Tokens) -> El {
         .min_h(0.0)
         .fill(t.track_lane)
         .clip_rounded(8.0)
-        .cursor(match (&e.tool, &tl.hover) {
-            (Tool::Blade, _) => Cursor::Crosshair,
-            (_, Some((_, Part::Body))) | (_, None) => Cursor::Default,
+        .cursor(match (&tl.gesture, &e.tool, &tl.hover) {
+            (Gesture::Pan(_), _, _) => Cursor::Grabbing,
+            (Gesture::TrackHeight { .. }, _, _) => Cursor::ResizeRow,
+            (Gesture::HBar { grab: BarGrab::Start | BarGrab::End, .. }, _, _) => Cursor::ResizeColumn,
+            (Gesture::HBar { .. } | Gesture::VBar { .. }, _, _) => Cursor::Default,
+            (_, Tool::Blade, _) => Cursor::Crosshair,
+            (_, _, Some((_, Part::Body))) | (_, _, None) => Cursor::Default,
             _ => Cursor::ResizeColumn,
         })
         .on_layout(|s: &mut AppState, r: [f32; 4]| {
@@ -316,10 +320,14 @@ fn build_canvas(app: &AppState, e: &Editor, t: &Tokens) -> El {
             .child(canvas(Shape::new().fill(vec![[0.0, 0.0], [10.0, 0.0], [5.0, 8.0]], t.playhead)).absolute(-4.5, -6.0).w(10.0).h(8.0)),
     );
 
+    c = c.children(track_edges(e, &lanes, h, t));
+    c = c.children(scrollbars(e, &lanes, t));
+
     c.pointer_buttons([PointerButton::Primary, PointerButton::Middle])
         .on_drag(input::on_drag)
         .on_pointer_move_local(|s: &mut AppState, p: rune::PointerEvent, tx: &mut Tx| input::hover(s, p.x, p.y, tx))
         .on_wheel(|s: &mut AppState, w: rune::WheelEvent, _tx: &mut Tx| input::wheel(s, w))
+        .on_magnify(|s: &mut AppState, m: rune::MagnifyEvent, _tx: &mut Tx| input::pinch(s, m))
         .on_secondary_press_local(|s: &mut AppState, p: rune::PointerEvent, _tx: &mut Tx| {
             super::menu::open(s, p.x, p.y, p.window_x, p.window_y)
         })
@@ -349,6 +357,76 @@ fn build_canvas(app: &AppState, e: &Editor, t: &Tokens) -> El {
                 e.tl.drop_preview = None;
             }
         })
+}
+
+/// The grips along each track header's bottom edge: they light up under the pointer, and drag the track taller or
+/// shorter (the canvas does the dragging; these only show where).
+fn track_edges(e: &Editor, lanes: &[Lane], h: f32, t: &Tokens) -> Vec<El> {
+    let tl = &e.tl;
+    let held = match &tl.gesture {
+        Gesture::TrackHeight { id, .. } => Some(id.as_str()),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for (track, lane) in e.doc().tracks.iter().zip(lanes) {
+        let y = lane.top + lane.height - tl.scroll_y;
+        if !lane.sized || y < RULER_H || y > h {
+            continue;
+        }
+        let grip = el()
+            .key(format!("tl.edge.{}", track.id))
+            .absolute(0.0, y - RESIZE_GRAB)
+            .w(HEADER_W - 1.0)
+            .h(2.0 * RESIZE_GRAB)
+            .cursor(Cursor::ResizeRow)
+            .help("Drag to make this track taller or shorter; double-click for the usual height");
+        out.push(if held == Some(track.id.as_str()) {
+            grip.child(el().absolute(0.0, RESIZE_GRAB - 1.0).w(HEADER_W - 1.0).h(2.0).fill(t.accent).inert())
+        } else {
+            grip.hover(t.accent.alpha(0.22))
+        });
+    }
+    out
+}
+
+/// The scrollbars: time along the bottom (its thumb's ends zoom), the tracks down the right while they don't fit.
+fn scrollbars(e: &Editor, lanes: &[Lane], t: &Tokens) -> Vec<El> {
+    let tl = &e.tl;
+    let (thumb, lit) = (Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.3));
+    let held_h = matches!(tl.gesture, Gesture::HBar { .. });
+    let held_v = matches!(tl.gesture, Gesture::VBar { .. });
+    let mut out = Vec::new();
+    let (track, (x, w)) = tl.hbar(e.doc().duration_sec(), lanes);
+    out.push(el().key("tl.hbar").absolute(track[0], track[1]).w(track[2]).h(track[3]).fill(t.track_lane.alpha(0.85)));
+    let ends = (w / 4.0).clamp(4.0, 9.0);
+    let bar = el()
+        .key("tl.hbar.thumb")
+        .absolute(x, track[1] + 2.0)
+        .w(w)
+        .h(track[3] - 4.0)
+        .radius((track[3] - 4.0) / 2.0)
+        .fill(if held_h { lit } else { thumb })
+        .hover(lit)
+        .help("Drag to scroll; drag either end to zoom")
+        // the ends zoom: a grip mark in each, and the resize cursor over them
+        .child(el().key("tl.hbar.start").absolute(0.0, 0.0).w(ends).h(track[3] - 4.0).cursor(Cursor::ResizeColumn))
+        .child(el().key("tl.hbar.end").absolute(w - ends, 0.0).w(ends).h(track[3] - 4.0).cursor(Cursor::ResizeColumn))
+        .child(el().absolute(3.0, 1.5).w(1.0).h(track[3] - 7.0).fill(Color::WHITE.alpha(0.35)).inert())
+        .child(el().absolute(w - 4.0, 1.5).w(1.0).h(track[3] - 7.0).fill(Color::WHITE.alpha(0.35)).inert());
+    out.push(bar);
+    if let Some((track, (y, h))) = tl.vbar(lanes) {
+        out.push(el().key("tl.vbar").absolute(track[0], track[1]).w(track[2]).h(track[3]).fill(t.track_lane.alpha(0.85)));
+        out.push(
+            el().key("tl.vbar.thumb")
+                .absolute(track[0] + 2.0, y)
+                .w(track[2] - 4.0)
+                .h(h)
+                .radius((track[2] - 4.0) / 2.0)
+                .fill(if held_v { lit } else { thumb })
+                .hover(lit),
+        );
+    }
+    out
 }
 
 fn header_view(e: &Editor, track: &Track, lane: &Lane, y: f32, t: &Tokens) -> El {

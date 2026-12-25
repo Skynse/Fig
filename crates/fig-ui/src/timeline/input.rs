@@ -19,9 +19,31 @@ pub enum Gesture {
     #[default]
     Idle,
     Scrub,
-    Pan {
-        scroll0: f64,
+    /// The view held with the middle button: it follows the pointer both ways, and coasts on if flung.
+    Pan(Box<PanDrag>),
+    /// The horizontal scrollbar held: its thumb pans, its ends zoom.
+    HBar {
+        grab: BarGrab,
         x0: f32,
+        scroll0: f64,
+        /// The time span and the thumb as they were when pressed (so the thumb stays under the pointer).
+        span: f64,
+        thumb: (f32, f32),
+        /// The view's left and right times when pressed.
+        t0: f64,
+        t1: f64,
+    },
+    VBar {
+        y0: f32,
+        scroll_y0: f32,
+    },
+    /// A track header's bottom edge held: the track's lane scale follows it.
+    TrackHeight {
+        id: String,
+        y0: f32,
+        scale0: f32,
+        /// The clip body's height when pressed (it grows in step with the scale).
+        body0: f32,
     },
     Marquee {
         x0: f32,
@@ -64,6 +86,16 @@ pub enum Gesture {
         gesture: String,
     },
     Rack(Box<RackDrag>),
+}
+
+/// A middle-button pan: where it started, and how fast the pointer was going (points a second) to fling with.
+pub struct PanDrag {
+    scroll0: f64,
+    scroll_y0: f32,
+    x0: f32,
+    y0: f32,
+    last: (f32, f32, std::time::Instant),
+    velocity: (f32, f32),
 }
 
 /// An effect bar as a drag found it, to move from.
@@ -338,7 +370,15 @@ pub fn hit(e: &Editor, x: f32, y: f32) -> Hit {
     if y < RULER_H {
         return if x > HEADER_W { Hit::Ruler } else { Hit::Empty { track: None, time: t } };
     }
+    if let Some(bar) = scrollbar_hit(e, &lanes, x, y) {
+        return bar;
+    }
     let cy = tl.content_y(y);
+    if x < HEADER_W
+        && let Some(ti) = lanes.iter().position(|l| l.sized && (cy - (l.top + l.height)).abs() <= RESIZE_GRAB)
+    {
+        return Hit::TrackEdge { track: ti };
+    }
     let add = add_track_rect(&lanes);
     if x >= add[0] && x <= add[0] + add[2] && cy >= add[1] && cy <= add[1] + add[3] {
         return Hit::AddTrack;
@@ -495,6 +535,32 @@ fn hit_rack(e: &Editor, ti: usize, lane: &Lane, x: f32, cy: f32) -> Option<Hit> 
     None
 }
 
+/// The scrollbars under a point, if any.
+fn scrollbar_hit(e: &Editor, lanes: &[Lane], x: f32, y: f32) -> Option<Hit> {
+    let tl = &e.tl;
+    if let Some((track, (top, h))) = tl.vbar(lanes)
+        && x >= track[0]
+        && y >= track[1]
+        && y <= track[1] + track[3]
+    {
+        return Some(Hit::VBar { thumb: y >= top && y <= top + h, y });
+    }
+    let (track, (left, w)) = tl.hbar(e.doc().duration_sec(), lanes);
+    if y < track[1] || x < track[0] || x > track[0] + track[2] {
+        return None;
+    }
+    let ends = (w / 4.0).clamp(4.0, 9.0);
+    Some(Hit::HBar(if x >= left && x <= left + ends {
+        BarGrab::Start
+    } else if x >= left + w - ends && x <= left + w {
+        BarGrab::End
+    } else if x > left && x < left + w {
+        BarGrab::Thumb
+    } else {
+        BarGrab::Track(x)
+    }))
+}
+
 /// The clip whose speed line passes near a point, and the time on it (from the clip's start).
 fn speed_line_at(e: &Editor, x: f32, cy: f32) -> Option<(String, f64)> {
     let doc = e.doc();
@@ -560,8 +626,17 @@ pub fn on_drag(app: &mut AppState, d: &mut Drag, tx: &mut Tx) {
                 let playing = app.playback.is_playing();
                 if let Some(e) = app.editor.as_mut() {
                     e.tl.panned |= playing;
-                    e.tl.gesture = Gesture::Pan { scroll0: e.tl.scroll, x0: d.x };
+                    e.tl.hold();
+                    e.tl.gesture = Gesture::Pan(Box::new(PanDrag {
+                        scroll0: e.tl.scroll,
+                        scroll_y0: e.tl.scroll_y,
+                        x0: d.x,
+                        y0: d.y,
+                        last: (d.x, d.y, std::time::Instant::now()),
+                        velocity: (0.0, 0.0),
+                    }));
                 }
+                tx.instant();
                 return;
             }
             press(app, d.x, d.y, d.clicks, mods);
@@ -579,6 +654,8 @@ fn press(app: &mut AppState, x: f32, y: f32, clicks: u32, mods: Mods) {
     prepare_snap(e, &prefs);
     e.tl.gap = None;
     let target = hit(e, x, y);
+    // a press holds the view still: no coasting on under the pointer
+    e.tl.motion.fling = None;
     if clicks >= 2
         && matches!(target, Hit::Clip { .. })
         && let Some((clip, local)) = speed_line_at(e, x, e.tl.content_y(y))
@@ -621,8 +698,47 @@ fn press(app: &mut AppState, x: f32, y: f32, clicks: u32, mods: Mods) {
             let origin = crate::ui::layout::rect("timeline.canvas").unwrap_or([0.0; 4]);
             crate::ui::menu::open(app, Popup::at(origin[0] + x, origin[1] + y, items));
         }
+        Hit::TrackEdge { track } => {
+            let id = e.doc().tracks[track].id.clone();
+            if clicks >= 2 {
+                e.tl.heights.reset(&id);
+                return;
+            }
+            let lane = e.lanes()[track];
+            e.tl.gesture = Gesture::TrackHeight { id, y0: y, scale0: lane.scale, body0: lane.body.max(1.0) };
+        }
+        Hit::HBar(grab) => {
+            let end = e.doc().duration_sec();
+            let lanes = e.lanes();
+            e.tl.hold();
+            if let BarGrab::Track(bx) = grab {
+                let (track, (_, w)) = e.tl.hbar(end, &lanes);
+                let span = e.tl.bar_span(end);
+                let frac = f64::from(((bx - track[0] - w / 2.0) / (track[2] - w).max(1.0)).clamp(0.0, 1.0));
+                let at = frac * (span - e.tl.visible_secs()).max(0.0) + e.tl.visible_secs() / 2.0;
+                e.tl.glide_to_centre(at, end);
+                return;
+            }
+            let (_, thumb) = e.tl.hbar(end, &lanes);
+            let (t0, t1) = (e.tl.scroll, e.tl.scroll + e.tl.visible_secs());
+            e.tl.gesture = Gesture::HBar { grab, x0: x, scroll0: e.tl.scroll, span: e.tl.bar_span(end), thumb, t0, t1 };
+        }
+        Hit::VBar { thumb, y: by } => {
+            let lanes = e.lanes();
+            e.tl.hold();
+            if !thumb {
+                // a page towards the press
+                let page = (e.tl.height - RULER_H) * 0.9;
+                let (_, (top, _)) = e.tl.vbar(&lanes).unwrap_or(([0.0; 4], (0.0, 0.0)));
+                let dy = if by < top { page } else { -page };
+                e.tl.wheel_y(dy, true, &lanes);
+                return;
+            }
+            e.tl.gesture = Gesture::VBar { y0: y, scroll_y0: e.tl.scroll_y };
+        }
         Hit::Header { track, button } => {
             let tr = e.doc().tracks[track].clone();
+            let lane_scale = e.lanes()[track].scale;
             match button {
                 Some(HeaderButton::Toggle) if tr.kind == TrackKind::Video => {
                     e.ed.edit(|ed| ed.set_track_visible(&tr.id, !tr.visible));
@@ -635,8 +751,8 @@ fn press(app: &mut AppState, x: f32, y: f32, clicks: u32, mods: Mods) {
                     e.tl.track_selected = None;
                 }
                 Some(HeaderButton::Rack) => {
-                    let (open, scale) = (e.tl.folds.is_open(&tr.id, e.tl.scale), e.tl.scale);
-                    e.tl.folds.set_open(&tr.id, scale, !open);
+                    let open = e.tl.folds.is_open(&tr.id, lane_scale);
+                    e.tl.folds.set_open(&tr.id, lane_scale, !open);
                 }
                 None => {
                     e.tl.track_selected = Some(tr.id.clone());
@@ -946,9 +1062,64 @@ fn moved(app: &mut AppState, x: f32, y: f32, mods: Mods) {
     let gesture = std::mem::take(&mut e.tl.gesture);
     let gesture = match gesture {
         Gesture::Idle => Gesture::Idle,
-        Gesture::Pan { scroll0, x0 } => {
-            e.tl.set_scroll(scroll0 - f64::from((x - x0) / e.tl.pps));
-            Gesture::Pan { scroll0, x0 }
+        Gesture::Pan(mut p) => {
+            let end = e.doc().duration_sec();
+            let lanes = e.lanes();
+            e.tl.scroll_by_hand(p.scroll0 - f64::from((x - p.x0) / e.tl.pps), end);
+            e.tl.scroll_y = (p.scroll_y0 - (y - p.y0)).clamp(0.0, e.tl.scroll_y_max(&lanes));
+            let now = std::time::Instant::now();
+            let (lx, ly, at) = p.last;
+            let dt = now.duration_since(at).as_secs_f32();
+            if dt > 0.0005 {
+                let v = ((x - lx) / dt, (y - ly) / dt);
+                // the last few moves count most
+                let k = (dt / 0.05).min(1.0);
+                p.velocity = (p.velocity.0 + (v.0 - p.velocity.0) * k, p.velocity.1 + (v.1 - p.velocity.1) * k);
+                p.last = (x, y, now);
+            }
+            Gesture::Pan(p)
+        }
+        Gesture::HBar { grab, x0, scroll0, span, thumb, t0, t1 } => {
+            let end = e.doc().duration_sec();
+            let lanes = e.lanes();
+            let (track, _) = e.tl.hbar(end, &lanes);
+            let room = (track[2] - thumb.1).max(1.0);
+            let per_px = (span - (t1 - t0)).max(0.0) / f64::from(room);
+            let dx = x - x0;
+            match grab {
+                BarGrab::Thumb => e.tl.scroll_by_hand(scroll0 + f64::from(dx) * per_px, end),
+                // an end of the thumb: the view's edge on that side goes where the pointer is on the bar
+                BarGrab::Start | BarGrab::End => {
+                    let secs_per_px = span / f64::from(track[2]);
+                    let (mut a, mut b) = (t0, t1);
+                    if grab == BarGrab::Start {
+                        a = (t0 + f64::from(dx) * secs_per_px).clamp(0.0, b - MIN_VIEW_SECS);
+                    } else {
+                        b = (t1 + f64::from(dx) * secs_per_px).max(a + MIN_VIEW_SECS);
+                    }
+                    let lanes_w = (e.tl.width - HEADER_W).max(1.0);
+                    e.tl.pps = (lanes_w / (b - a) as f32).clamp(MIN_PPS, MAX_PPS);
+                    // the end not held stays put
+                    e.tl.scroll = if grab == BarGrab::Start { (b - e.tl.visible_secs()).max(0.0) } else { a };
+                }
+                BarGrab::Track(_) => {}
+            }
+            Gesture::HBar { grab, x0, scroll0, span, thumb, t0, t1 }
+        }
+        Gesture::VBar { y0, scroll_y0 } => {
+            let lanes = e.lanes();
+            if let Some((track, (_, h))) = e.tl.vbar(&lanes) {
+                let max = e.tl.scroll_y_max(&lanes);
+                let per_px = max / (track[3] - h).max(1.0);
+                e.tl.scroll_y = (scroll_y0 + (y - y0) * per_px).clamp(0.0, max);
+            }
+            Gesture::VBar { y0, scroll_y0 }
+        }
+        Gesture::TrackHeight { id, y0, scale0, body0 } => {
+            let scale = scale0 * ((body0 + y - y0) / body0).max(0.05);
+            let global = e.tl.scale;
+            e.tl.heights.set(&id, global, scale);
+            Gesture::TrackHeight { id, y0, scale0, body0 }
         }
         Gesture::Scrub => {
             let (st, caught) = snap(e, t, &SnapExclude { no_playhead: true, ..Default::default() }, mods.alt);
@@ -1410,7 +1581,16 @@ fn released(app: &mut AppState, x: f32, y: f32, cancelled: bool, mods: Mods) {
         return;
     }
     match gesture {
-        Gesture::Idle | Gesture::Pan { .. } => {}
+        Gesture::Idle | Gesture::HBar { .. } | Gesture::VBar { .. } | Gesture::TrackHeight { .. } => {}
+        Gesture::Pan(p) => {
+            // let go while moving: it coasts on, slowing
+            let fresh = p.last.2.elapsed() < std::time::Duration::from_millis(60);
+            let (vx, vy) = p.velocity;
+            if fresh && vx.hypot(vy) > 150.0 {
+                e.tl.motion.fling = Some((vx.clamp(-6000.0, 6000.0), vy.clamp(-6000.0, 6000.0)));
+                e.tl.motion.kick();
+            }
+        }
         Gesture::Scrub => {
             let t = e.playhead;
             crate::editor::seek(app, t, false);
@@ -1584,15 +1764,16 @@ pub fn hover(app: &mut AppState, x: f32, y: f32, tx: &mut Tx) {
     }
 }
 
-/// The wheel: plain scrolls the lanes, Shift scrolls sideways, Ctrl zooms about the pointer, Alt changes lane height.
+/// The wheel: plain scrolls the lanes, Shift scrolls sideways, Ctrl zooms about the pointer, Alt changes lane height
+/// (over a track's header, just that track's). A mouse wheel's notches glide into place; a trackpad moves 1:1.
 pub fn wheel(app: &mut AppState, w: rune::WheelEvent) -> bool {
     let playing = app.playback.is_playing();
     let Some(e) = app.editor.as_mut() else { return false };
-    let scroll = e.tl.scroll;
+    let scroll = (e.tl.scroll, e.tl.motion.to_scroll);
     let handled = wheel_editor(app, w);
     if let Some(e) = app.editor.as_mut()
         && playing
-        && e.tl.scroll != scroll
+        && (e.tl.scroll, e.tl.motion.to_scroll) != scroll
     {
         // scrolled sideways by hand while playing: stop paging along until the next play
         e.tl.panned = true;
@@ -1600,34 +1781,58 @@ pub fn wheel(app: &mut AppState, w: rune::WheelEvent) -> bool {
     handled
 }
 
+/// A trackpad pinch zooms time about the fingers. Ctrl + wheel is left to the wheel (what it does is a setting).
+pub fn pinch(app: &mut AppState, m: rune::MagnifyEvent) -> bool {
+    let Some(e) = app.editor.as_mut() else { return false };
+    if m.wheel {
+        return false;
+    }
+    e.tl.wheel_zoom(m.x.max(HEADER_W), (1.0 + m.delta).max(0.05), false);
+    true
+}
+
+/// Points of trackpad travel that zoom as much as one wheel notch.
+const PRECISE_ZOOM_PTS: f32 = 60.0;
+
 fn wheel_editor(app: &mut AppState, w: rune::WheelEvent) -> bool {
     use crate::settings::TimelineGesture as G;
     let Some(e) = app.editor.as_mut() else { return false };
+    let notch = !w.precise;
+    let end = e.doc().duration_sec();
+    let lanes = e.lanes();
     let dy = if w.dy.abs() > w.dx.abs() { w.dy } else { w.dx };
+    // a notch steps by a fixed amount whatever its size; a trackpad by how far the fingers went
+    let zoom = |dy: f32| if notch { ZOOM_STEP } else { ZOOM_STEP.powf(dy.abs() / PRECISE_ZOOM_PTS) };
+    let taller = |dy: f32| if notch { 1.2 } else { 1.2f32.powf(dy.abs() / PRECISE_ZOOM_PTS) };
     // with a modifier the wheel does what gestures.json binds; plain it scrolls the lanes
     if (w.mods.cmd || w.mods.shift || w.mods.alt) && dy.abs() > 0.0 {
+        let over_header = (w.x < HEADER_W).then(|| e.tl.track_at(&lanes, w.y)).flatten();
         match app.gestures.wheel(w.mods.cmd, w.mods.shift, w.mods.alt, dy > 0.0) {
-            G::ZoomIn => e.tl.zoom_at(w.x.max(HEADER_W), ZOOM_STEP),
-            G::ZoomOut => e.tl.zoom_at(w.x.max(HEADER_W), 1.0 / ZOOM_STEP),
-            G::TallerTracks => e.tl.taller(1.2),
-            G::ShorterTracks => e.tl.taller(1.0 / 1.2),
-            G::ScrollHorizontal => e.tl.set_scroll(e.tl.scroll - f64::from(dy / e.tl.pps)),
-            G::ScrollVertical => {
-                let lanes = e.lanes();
-                let max = (content_height(&lanes) - e.tl.height).max(0.0);
-                e.tl.scroll_y = (e.tl.scroll_y - dy).clamp(0.0, max);
+            G::ZoomIn => e.tl.wheel_zoom(w.x.max(HEADER_W), zoom(dy), notch),
+            G::ZoomOut => e.tl.wheel_zoom(w.x.max(HEADER_W), 1.0 / zoom(dy), notch),
+            g @ (G::TallerTracks | G::ShorterTracks) => {
+                let step = if g == G::TallerTracks { taller(dy) } else { 1.0 / taller(dy) };
+                match over_header {
+                    // over a header: only that track
+                    Some(ti) => {
+                        let (id, own) = (e.doc().tracks[ti].id.clone(), lanes[ti].scale);
+                        let global = e.tl.scale;
+                        e.tl.heights.set(&id, global, own * step);
+                    }
+                    None => e.tl.taller(step),
+                }
             }
+            G::ScrollHorizontal => e.tl.wheel_x(dy, notch, end),
+            G::ScrollVertical => e.tl.wheel_y(dy, notch, &lanes),
             _ => return false,
         }
         return true;
     }
     if w.dx.abs() > w.dy.abs() {
-        e.tl.set_scroll(e.tl.scroll - f64::from(dy / e.tl.pps));
+        e.tl.wheel_x(w.dx, notch, end);
         return true;
     }
-    let lanes = e.lanes();
-    let max = (content_height(&lanes) - e.tl.height).max(0.0);
-    e.tl.scroll_y = (e.tl.scroll_y - w.dy).clamp(0.0, max);
+    e.tl.wheel_y(w.dy, notch, &lanes);
     true
 }
 
