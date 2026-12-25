@@ -1588,7 +1588,7 @@ fn released(app: &mut AppState, x: f32, y: f32, cancelled: bool, mods: Mods) {
             let (vx, vy) = p.velocity;
             if fresh && vx.hypot(vy) > 150.0 {
                 e.tl.motion.fling = Some((vx.clamp(-6000.0, 6000.0), vy.clamp(-6000.0, 6000.0)));
-                e.tl.motion.kick();
+                e.tl.motion.kick(true);
             }
         }
         Gesture::Scrub => {
@@ -1765,7 +1765,7 @@ pub fn hover(app: &mut AppState, x: f32, y: f32, tx: &mut Tx) {
 }
 
 /// The wheel: plain scrolls the lanes, Shift scrolls sideways, Ctrl zooms about the pointer, Alt changes lane height
-/// (over a track's header, just that track's). A mouse wheel's notches glide into place; a trackpad moves 1:1.
+/// (over a track's header, just that track's). Every step eases into place (a trackpad's more quickly).
 pub fn wheel(app: &mut AppState, w: rune::WheelEvent) -> bool {
     let playing = app.playback.is_playing();
     let Some(e) = app.editor.as_mut() else { return false };

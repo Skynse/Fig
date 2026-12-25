@@ -3,7 +3,7 @@
 //!
 //! It is drawn as plain elements, rebuilt from the document each time it changes; only clips in view are built.
 //! Horizontal position is the view's own scroll time, shown by the scrollbar along the bottom (whose ends also zoom),
-//! and the ruler stays pinned while the lanes scroll under it. Mouse-wheel notches glide into place, a flung pan
+//! and the ruler stays pinned while the lanes scroll under it. Scrolling and zooming ease into place, a flung pan
 //! coasts to a stop, and each track can be made taller or shorter than the rest.
 
 pub mod draw;
@@ -116,52 +116,38 @@ impl TimelineView {
         (content_height(lanes) - self.height).max(0.0)
     }
 
-    /// Scrolls the lanes by `dy` points: a wheel notch glides there, a trackpad goes straight.
+    /// Scrolls the lanes by `dy` points, easing there: a wheel notch over about a quarter second, a trackpad's
+    /// small steps quicker (so it still feels attached to the fingers).
     pub fn wheel_y(&mut self, dy: f32, notch: bool, lanes: &[Lane]) {
         let max = self.scroll_y_max(lanes);
         self.motion.fling = None;
-        if notch {
-            let from = self.motion.to_y.unwrap_or(self.scroll_y);
-            self.motion.to_y = Some((from - dy).clamp(0.0, max));
-            self.motion.kick();
-        } else {
-            self.motion.to_y = None;
-            self.scroll_y = (self.scroll_y - dy).clamp(0.0, max);
-        }
+        let from = self.motion.to_y.unwrap_or(self.scroll_y);
+        self.motion.to_y = Some((from - dy).clamp(0.0, max));
+        self.motion.kick(notch);
     }
 
     /// Scrolls sideways by `dx` points, the same way.
     pub fn wheel_x(&mut self, dx: f32, notch: bool, end: f64) {
         self.motion.fling = None;
         let max = self.scroll_max(end).max(self.scroll);
-        if notch {
-            let from = self.motion.to_scroll.unwrap_or(self.scroll);
-            self.motion.to_scroll = Some((from - f64::from(dx / self.pps)).clamp(0.0, max));
-            self.motion.kick();
-        } else {
-            self.motion.to_scroll = None;
-            self.scroll_by_hand(self.scroll - f64::from(dx / self.pps), end);
-        }
+        let from = self.motion.to_scroll.unwrap_or(self.scroll);
+        self.motion.to_scroll = Some((from - f64::from(dx / self.pps)).clamp(0.0, max));
+        self.motion.kick(notch);
     }
 
-    /// Zooms by `factor` about `x`: a wheel notch glides there, a trackpad goes straight.
+    /// Zooms by `factor` about `x`, easing there the same way.
     pub fn wheel_zoom(&mut self, x: f32, factor: f32, notch: bool) {
         self.motion.to_scroll = None;
-        if notch {
-            let from = self.motion.to_pps.map_or(self.pps, |(p, _)| p);
-            self.motion.to_pps = Some(((from * factor).clamp(MIN_PPS, MAX_PPS), x));
-            self.motion.kick();
-        } else {
-            self.motion.to_pps = None;
-            self.zoom_at(x, factor);
-        }
+        let from = self.motion.to_pps.map_or(self.pps, |(p, _)| p);
+        self.motion.to_pps = Some(((from * factor).clamp(MIN_PPS, MAX_PPS), x));
+        self.motion.kick(notch);
     }
 
     /// Glides the view so `t` is in the middle (a click on the scrollbar, outside its thumb).
     pub fn glide_to_centre(&mut self, t: f64, end: f64) {
         let max = self.scroll_max(end).max(self.scroll);
         self.motion.to_scroll = Some((t - self.visible_secs() / 2.0).clamp(0.0, max));
-        self.motion.kick();
+        self.motion.kick(true);
     }
 
     /// Stops every glide and fling (something took hold of the view).
@@ -178,7 +164,7 @@ impl TimelineView {
             return false;
         }
         // eased the same everywhere: most of the way in about a tenth of a second
-        let k = 1.0 - (-dt / GLIDE_TAU).exp();
+        let k = 1.0 - (-dt / self.motion.tau).exp();
         if let Some((to, x)) = self.motion.to_pps {
             let step = (to / self.pps).ln() * k;
             if (to / self.pps).ln().abs() < 0.002 {
@@ -355,6 +341,8 @@ impl TimelineView {
 const SLIDE_SECS: f64 = 0.22;
 /// The glide's time constant: a wheel notch is two-thirds of the way there after this long (done in about 0.25 s).
 const GLIDE_TAU: f32 = 0.06;
+/// The same for a trackpad's steps, which come many a second and only need smoothing between them.
+const TRACKPAD_TAU: f32 = 0.03;
 /// How fast a fling slows (per second, exponential).
 const FLING_FRICTION: f32 = 5.0;
 /// The scrollbars' thinnest thumb.
@@ -368,12 +356,14 @@ pub struct Motion {
     pub to_pps: Option<(f32, f32)>,
     /// Coasting: points per second, sideways and down (content follows the pointer's direction).
     pub fling: Option<(f32, f32)>,
+    /// How quickly the glides ease, set by what moved them last (`GLIDE_TAU` or `TRACKPAD_TAU`).
+    tau: f32,
     last: Instant,
 }
 
 impl Default for Motion {
     fn default() -> Self {
-        Motion { to_scroll: None, to_y: None, to_pps: None, fling: None, last: Instant::now() }
+        Motion { to_scroll: None, to_y: None, to_pps: None, fling: None, tau: GLIDE_TAU, last: Instant::now() }
     }
 }
 
@@ -382,8 +372,10 @@ impl Motion {
         self.to_scroll.is_some() || self.to_y.is_some() || self.to_pps.is_some() || self.fling.is_some()
     }
 
-    /// Starting to move: the first frame's step is measured from now, not from whenever it last moved.
-    pub fn kick(&mut self) {
+    /// Starting to move (a wheel notch, or a trackpad's step): the first frame's step is measured from now, not from
+    /// whenever it last moved.
+    pub fn kick(&mut self, notch: bool) {
+        self.tau = if notch { GLIDE_TAU } else { TRACKPAD_TAU };
         if !self.moving() || self.last.elapsed() > Duration::from_millis(50) {
             self.last = Instant::now();
         }
