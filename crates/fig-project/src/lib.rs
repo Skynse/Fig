@@ -7,6 +7,8 @@ mod paths;
 mod store;
 pub mod templates;
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +59,11 @@ pub struct Project {
     /// Source-format provenance preserved across imports.
     #[serde(default)]
     pub metadata: Metadata,
+
+    /// Tracks made taller or shorter than the rest on the timeline, by track id: each one's height as a factor of
+    /// the usual. How the project was laid out to work on, not part of the edit.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub track_heights: BTreeMap<String, f32>,
 }
 
 fn app_version() -> String {
@@ -78,6 +85,7 @@ impl Default for Project {
             export: ExportSettings::default(),
             effect_graphs: Vec::new(),
             metadata: Metadata::new(),
+            track_heights: BTreeMap::new(),
         }
     }
 }

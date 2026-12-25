@@ -352,6 +352,16 @@ impl AppState {
                 tx.wake_after(std::time::Duration::from_millis(500));
             }
             changed |= crate::timeline::input::auto_scroll(e, tx);
+            let lanes = e.lanes();
+            let end = e.doc().duration_sec();
+            if e.tl.tick_motion(end, &lanes) {
+                tx.wake_after(std::time::Duration::from_millis(8));
+                changed = true;
+            }
+            // lanes that shrank (a track removed or made shorter) don't leave the view scrolled past them
+            let y = e.tl.scroll_y;
+            e.tl.clamp_scroll_y(&lanes);
+            changed |= e.tl.scroll_y != y;
             if e.tl.tick_slides() {
                 tx.wake_after(std::time::Duration::from_millis(16));
                 changed = true;

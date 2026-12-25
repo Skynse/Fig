@@ -1,6 +1,8 @@
 //! Where things are on the timeline: lane heights, the ruler's scale, and what is under a point. The numbers are the
 //! C# build's (`TimelineGeometry.cs`, `TimelineView.Theme.cs`).
 
+use std::collections::{BTreeMap, HashMap};
+
 use fig_timeline::fade::FadeOf;
 use fig_timeline::{Clip, ClipBody, ClipKind, MediaAsset, Timeline, Track, TrackKind};
 
@@ -30,6 +32,64 @@ pub const AUTO_SCROLL_ZONE: f32 = 48.0;
 pub const MIN_PPS: f32 = 0.05;
 pub const MAX_PPS: f32 = 2000.0;
 pub const ZOOM_STEP: f32 = 1.25;
+/// The scrollbars' thickness.
+pub const SCROLLBAR: f32 = 10.0;
+/// How close to a track header's bottom edge a press takes hold of it to resize the track.
+pub const RESIZE_GRAB: f32 = 4.0;
+/// How short and tall one track may be made (its lane scale).
+pub const MIN_LANE_SCALE: f32 = 0.3;
+pub const MAX_LANE_SCALE: f32 = 3.0;
+/// The shortest stretch of time the scrollbar's ends zoom in to.
+pub const MIN_VIEW_SECS: f64 = 0.1;
+
+/// Tracks made taller or shorter than the rest, by dragging their header's bottom edge: each one's height as a
+/// factor of the timeline's lane scale, so making every track taller keeps them in proportion.
+#[derive(Default)]
+pub struct Heights {
+    factors: HashMap<String, f32>,
+    /// Bumped on every change (lane layouts are cached by it).
+    pub generation: u64,
+}
+
+impl Heights {
+    /// The heights a project was saved with.
+    pub fn from_saved(saved: &BTreeMap<String, f32>) -> Heights {
+        let factors = saved.iter().filter(|(_, f)| f.is_finite() && **f > 0.0).map(|(id, f)| (id.clone(), *f)).collect();
+        Heights { factors, generation: 0 }
+    }
+
+    /// The heights to save, for the tracks that still exist.
+    pub fn to_saved(&self, exists: impl Fn(&str) -> bool) -> BTreeMap<String, f32> {
+        self.factors.iter().filter(|(id, _)| exists(id)).map(|(id, f)| (id.clone(), *f)).collect()
+    }
+
+    /// A track's lane scale, with the timeline's at `scale`.
+    pub fn scale_of(&self, track_id: &str, scale: f32) -> f32 {
+        (scale * self.factors.get(track_id).copied().unwrap_or(1.0)).clamp(MIN_LANE_SCALE, MAX_LANE_SCALE)
+    }
+
+    /// Gives a track its own lane scale (back to the rest's on the way through it).
+    pub fn set(&mut self, track_id: &str, scale: f32, own: f32) {
+        let factor = own.clamp(MIN_LANE_SCALE, MAX_LANE_SCALE) / scale.max(0.01);
+        let before = self.factors.get(track_id).copied();
+        let crossed = (before.unwrap_or(1.0) - 1.0) * (factor - 1.0) < 0.0;
+        if crossed || (factor - 1.0).abs() < 0.005 {
+            self.factors.remove(track_id);
+        } else {
+            self.factors.insert(track_id.to_string(), factor);
+        }
+        if before != self.factors.get(track_id).copied() {
+            self.generation += 1;
+        }
+    }
+
+    /// The track back to the same height as the rest.
+    pub fn reset(&mut self, track_id: &str) {
+        if self.factors.remove(track_id).is_some() {
+            self.generation += 1;
+        }
+    }
+}
 
 /// A text-only lane: a video track holding nothing but titles.
 pub fn is_text_only(track: &Track) -> bool {
@@ -59,6 +119,10 @@ pub struct Lane {
     pub rack_open: bool,
     /// The tallest of the clips' racks, under the clips; the track's own rack is under that.
     pub clip_racks: f32,
+    /// The track's lane scale.
+    pub scale: f32,
+    /// It has clips (or markers or effects) to make taller or shorter; an empty lane stays as it is.
+    pub sized: bool,
 }
 
 impl Lane {
@@ -92,6 +156,8 @@ pub fn lane(track: &Track, media: &[MediaAsset], scale: f32, top: f32, folds: &F
             strip: 0.0,
             rack_open,
             clip_racks: 0.0,
+            scale,
+            sized: false,
         };
     }
     let (label, body, strip) = if track.kind == TrackKind::Audio {
@@ -104,16 +170,26 @@ pub fn lane(track: &Track, media: &[MediaAsset], scale: f32, top: f32, folds: &F
     };
     let clip_racks = rack::clip_racks_height(track, rack_open);
     let racks = clip_racks + rack::height(rack::Owner::Track(track), rack_open);
-    Lane { top, height: CLIP_INSET + label + body + racks + LANE_PAD, label, body, strip, rack_open, clip_racks }
+    Lane {
+        top,
+        height: CLIP_INSET + label + body + racks + LANE_PAD,
+        label,
+        body,
+        strip,
+        rack_open,
+        clip_racks,
+        scale,
+        sized: true,
+    }
 }
 
 /// Every lane, top to bottom, in content coordinates (the ruler is above the first).
-pub fn lanes(doc: &Timeline, media: &[MediaAsset], scale: f32, folds: &Folds) -> Vec<Lane> {
+pub fn lanes(doc: &Timeline, media: &[MediaAsset], scale: f32, heights: &Heights, folds: &Folds) -> Vec<Lane> {
     let mut top = RULER_H;
     doc.tracks
         .iter()
         .map(|t| {
-            let l = lane(t, media, scale, top, folds);
+            let l = lane(t, media, heights.scale_of(&t.id, scale), top, folds);
             top += l.height;
             l
         })
@@ -121,7 +197,8 @@ pub fn lanes(doc: &Timeline, media: &[MediaAsset], scale: f32, folds: &Folds) ->
 }
 
 pub fn content_height(lanes: &[Lane]) -> f32 {
-    lanes.last().map_or(RULER_H, |l| l.top + l.height) + HEADER_BUTTON + 12.0
+    // room under the last lane for the add-track button, and for the scrollbar along the bottom
+    lanes.last().map_or(RULER_H, |l| l.top + l.height) + HEADER_BUTTON + 12.0 + SCROLLBAR
 }
 
 /// The ruler's ticks at a zoom: a labelled major tick, and minor ones between (`RulerCalculator.PickScale`).
@@ -183,6 +260,12 @@ pub enum Hit {
     Ruler,
     Marker { id: String, grab: RangeGrab },
     Header { track: usize, button: Option<HeaderButton> },
+    /// A track header's bottom edge: dragging it makes the track taller or shorter.
+    TrackEdge { track: usize },
+    /// The scrollbar along the bottom: its thumb, one of the thumb's ends (which zoom), or the track beside it.
+    HBar(BarGrab),
+    /// The scrollbar down the right: its thumb, or the track beside it (at this y).
+    VBar { thumb: bool, y: f32 },
     AddTrack,
     Transition { key: String, cut: f64 },
     /// A keyframe diamond of any kind: `time` is from its host's start; `value` when it also drags up and down (a speed
@@ -192,6 +275,17 @@ pub enum Hit {
     Rack { owner: String, item: rack::Item, part: RackPart },
     Clip { track: usize, clip: String, part: Part },
     Empty { track: Option<usize>, time: f64 },
+}
+
+/// Where the horizontal scrollbar was pressed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BarGrab {
+    Thumb,
+    /// The thumb's left end: dragging it zooms, keeping the right end's time where it is.
+    Start,
+    End,
+    /// Beside the thumb, at this x: the view glides there.
+    Track(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -59,7 +59,7 @@ impl Panels {
 }
 
 /// Lanes as laid out, keyed by (revision, media revision, scale, folds).
-type LaidOut = ((u64, u64, u32, u64), std::rc::Rc<Vec<crate::timeline::geometry::Lane>>);
+type LaidOut = ((u64, u64, u32, u64, u64), std::rc::Rc<Vec<crate::timeline::geometry::Lane>>);
 
 pub struct Editor {
     /// The lanes as last laid out, and the (revision, media revision, scale, folds) they were laid out for.
@@ -108,7 +108,8 @@ pub struct Editor {
 }
 
 pub struct SaveState {
-    pub saved: (u64, u64),
+    /// What was saved: the edit's revision, the media's, and the track heights'.
+    pub saved: (u64, u64, u64),
     pub changed_at: Option<Instant>,
     pub saving: bool,
     pub failed: bool,
@@ -137,6 +138,8 @@ impl Editor {
         }
         let doc = project.timelines[0].clone();
         let graphs = fig_fx::graph::GraphEffectLibrary::attach(project.effect_graphs.clone());
+        let mut tl = crate::timeline::TimelineView::new(prefs);
+        tl.heights = crate::timeline::geometry::Heights::from_saved(&project.track_heights);
         let mut ed = TimelineEditor::with_undo_steps(doc, prefs.editing.undo_steps.max(10) as usize);
         ed.snap.magnetic = prefs.editing.snap;
         Editor {
@@ -154,14 +157,14 @@ impl Editor {
             muted: false,
             tool: Tool::Select,
             beats: crate::editor::beats::BeatSession::new(),
-            tl: crate::timeline::TimelineView::new(prefs),
+            tl,
             panels: Panels::from_workspace(workspace),
             library: crate::editor::library::LibraryState::new(),
             inspector: crate::editor::inspector::InspectorState::default(),
             graph: None,
             graphs,
             media_rev: 1,
-            save: SaveState { saved: (0, 1), changed_at: None, saving: false, failed: false },
+            save: SaveState { saved: (0, 1, 0), changed_at: None, saving: false, failed: false },
             hint: None,
             lanes: std::cell::RefCell::new(None),
             show_overlay: true,
@@ -182,13 +185,13 @@ impl Editor {
 
     /// Every lane, laid out once per change (a long timeline has thousands of clips to measure racks for).
     pub fn lanes(&self) -> std::rc::Rc<Vec<crate::timeline::geometry::Lane>> {
-        let key = (self.ed.revision(), self.media_rev, self.tl.scale.to_bits(), self.tl.folds.generation);
+        let key = (self.ed.revision(), self.media_rev, self.tl.scale.to_bits(), self.tl.folds.generation, self.tl.heights.generation);
         if let Some((k, lanes)) = self.lanes.borrow().as_ref()
             && *k == key
         {
             return lanes.clone();
         }
-        let lanes = std::rc::Rc::new(crate::timeline::geometry::lanes(self.doc(), self.media(), self.tl.scale, &self.tl.folds));
+        let lanes = std::rc::Rc::new(crate::timeline::geometry::lanes(self.doc(), self.media(), self.tl.scale, &self.tl.heights, &self.tl.folds));
         *self.lanes.borrow_mut() = Some((key, lanes.clone()));
         lanes
     }
@@ -203,7 +206,12 @@ impl Editor {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.save.saved != (self.ed.revision(), self.media_rev)
+        self.save.saved != self.save_stamp()
+    }
+
+    /// Changes whenever something that is saved changes.
+    pub fn save_stamp(&self) -> (u64, u64, u64) {
+        (self.ed.revision(), self.media_rev, self.tl.heights.generation)
     }
 
     pub fn fps(&self) -> f64 {
@@ -240,6 +248,9 @@ impl Editor {
         }
         self.project.timelines[self.timeline_index] = self.doc().clone();
         self.project.effect_graphs = self.graphs.graphs().to_vec();
+        let project = &self.project;
+        let saved = self.tl.heights.to_saved(|id| project.timelines.iter().any(|t| t.find_track(id).is_some()));
+        self.project.track_heights = saved;
     }
 
     /// Switches to another of the project's timelines (keeping each one's zoom and scroll).
@@ -443,7 +454,7 @@ pub fn tick(app: &mut AppState) -> bool {
 pub fn autosave(app: &mut AppState) {
     let delay = app.preferences.general.autosave_seconds.max(0.2);
     let Some(e) = app.editor.as_mut() else { return };
-    let now = (e.ed.revision(), e.media_rev);
+    let now = e.save_stamp();
     if e.ed.is_live() || e.save.saving || now == e.save.saved {
         e.save.changed_at = None;
         return;
@@ -461,7 +472,7 @@ pub fn save_now(app: &mut AppState) {
     let Some(e) = app.editor.as_mut() else { return };
     e.commit_to_project();
     let mut project = e.project.clone();
-    let stamp = (e.ed.revision(), e.media_rev);
+    let stamp = e.save_stamp();
     e.save.saving = true;
     e.save.changed_at = None;
     crate::app::spawn(
