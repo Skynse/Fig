@@ -1781,15 +1781,33 @@ pub fn wheel(app: &mut AppState, w: rune::WheelEvent) -> bool {
     handled
 }
 
-/// A trackpad pinch zooms time about the fingers. Ctrl + wheel is left to the wheel (what it does is a setting).
-pub fn pinch(app: &mut AppState, m: rune::MagnifyEvent) -> bool {
-    let Some(e) = app.editor.as_mut() else { return false };
-    if m.wheel {
-        return false;
+/// A trackpad pinch zooms time about the fingers.
+///
+/// Rune hands Ctrl + wheel to a pinch handler as a pinch (`MagnifyEvent::wheel`) instead of to the wheel handler, so
+/// it is turned back into the Ctrl + wheel it was and goes through `wheel`, where what it does is a setting.
+pub fn pinch(app: &mut AppState, m: rune::MagnifyEvent, mods: Mods) -> bool {
+    if !m.wheel {
+        let Some(e) = app.editor.as_mut() else { return false };
+        e.tl.wheel_zoom(m.x.max(HEADER_W), (1.0 + m.delta).max(0.05), false);
+        return true;
     }
-    e.tl.wheel_zoom(m.x.max(HEADER_W), (1.0 + m.delta).max(0.05), false);
-    true
+    let mods = Mods { cmd: true, ..mods };
+    // a mouse wheel's notches come as 1.2^ticks - 1; a trackpad's points as dy / 200
+    let ticks = (1.0 + m.delta).max(1e-6).ln() / 1.2f32.ln();
+    if m.delta > -1.0 && (ticks - ticks.round()).abs() < 1e-3 && ticks.round() != 0.0 {
+        let n = ticks.round();
+        let mut handled = false;
+        for _ in 0..(n.abs() as usize).min(10) {
+            let notch = rune::WheelEvent::new(0.0, WHEEL_NOTCH_PTS * n.signum()).at(m.x, m.y).mods(mods).precise(false);
+            handled |= wheel(app, notch);
+        }
+        return handled;
+    }
+    wheel(app, rune::WheelEvent::new(0.0, m.delta * 200.0).at(m.x, m.y).mods(mods).precise(true))
 }
+
+/// How far one wheel notch scrolls, when a notch has to be made up (Ctrl + wheel arriving as a pinch).
+const WHEEL_NOTCH_PTS: f32 = 50.0;
 
 /// Points of trackpad travel that zoom as much as one wheel notch.
 const PRECISE_ZOOM_PTS: f32 = 60.0;

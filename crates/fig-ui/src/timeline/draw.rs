@@ -327,7 +327,7 @@ fn build_canvas(app: &AppState, e: &Editor, t: &Tokens) -> El {
         .on_drag(input::on_drag)
         .on_pointer_move_local(|s: &mut AppState, p: rune::PointerEvent, tx: &mut Tx| input::hover(s, p.x, p.y, tx))
         .on_wheel(|s: &mut AppState, w: rune::WheelEvent, _tx: &mut Tx| input::wheel(s, w))
-        .on_magnify(|s: &mut AppState, m: rune::MagnifyEvent, _tx: &mut Tx| input::pinch(s, m))
+        .on_magnify(|s: &mut AppState, m: rune::MagnifyEvent, tx: &mut Tx| input::pinch(s, m, tx.mods()))
         .on_secondary_press_local(|s: &mut AppState, p: rune::PointerEvent, _tx: &mut Tx| {
             super::menu::open(s, p.x, p.y, p.window_x, p.window_y)
         })
