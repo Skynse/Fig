@@ -26,7 +26,9 @@ case "$(uname -s)" in
         if [ ! -d ffmpeg/lib ]; then
             rm -rf ffmpeg "$name"
             curl -fsSL -o ffmpeg.zip "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name.zip"
-            unzip -q ffmpeg.zip && rm ffmpeg.zip
+            # the Windows runners dropped unzip from Git Bash; 7-Zip is still there
+            if command -v unzip > /dev/null; then unzip -q ffmpeg.zip; else 7z x -y -bso0 -bsp0 ffmpeg.zip; fi
+            rm ffmpeg.zip
             mv "$name" ffmpeg
         fi
         # build scripts are Windows programs: give them C:/... paths; the DLLs are found through PATH
