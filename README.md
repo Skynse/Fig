@@ -47,7 +47,7 @@ Get the latest from [Releases](https://github.com/Skynse/Fig/releases). Each is 
 
 ## Use it with an agent
 
-While Fig is open, it serves MCP over Streamable HTTP at `http://127.0.0.1:47331/mcp`. Requests need the bearer token in `~/.fig/mcp.json`. For a client that only starts stdio servers, give it the command `fig mcp`: it connects to the Fig that's open (open Fig first, or reconnect the server after you do). The **MCP** light in Fig's title bar shows whether agents can connect and what one is doing. In Claude Code:
+While Fig is open, it serves MCP over Streamable HTTP at `http://127.0.0.1:47331/mcp`. Requests need the bearer token in `~/.fig/mcp.json`. For a client that only starts stdio servers, give it the command `fig mcp`: it connects to the Fig that's open (open Fig first, or reconnect the server after you do). While an agent is connected, an **MCP** light in Fig's title bar shows which one and what it is doing. In Claude Code:
 
 ```bash
 claude mcp add fig -- fig mcp

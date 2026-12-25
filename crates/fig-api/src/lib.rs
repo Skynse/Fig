@@ -272,6 +272,8 @@ pub enum Light {
 pub trait FigApi: Send + Sync {
     /// Shows `status` in the window, replacing what the same extension showed before.
     fn show_status(&self, status: ExtensionStatus);
+    /// Takes down what `extension` showed (nothing to show: no light at all).
+    fn hide_status(&self, extension: &'static str);
 
     // the app and its projects
     fn status(&self) -> Result<Status>;

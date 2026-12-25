@@ -40,8 +40,8 @@ async fn listen(api: Arc<dyn FigApi>) {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("fig mcp: can't listen on 127.0.0.1:{port}: {e}");
-            return monitor.failed(format!("port {port} is in use (is another Fig open?)"));
+            // nothing shows in the window: no agent can connect to this one (another Fig likely has the port)
+            return eprintln!("fig mcp: can't listen on 127.0.0.1:{port}: {e}");
         }
     };
     let token = match endpoint::publish(port) {
@@ -50,8 +50,7 @@ async fn listen(api: Arc<dyn FigApi>) {
             Arc::new(format!("Bearer {}", e.token))
         }
         Err(e) => {
-            eprintln!("fig mcp: can't write {}: {e}", endpoint::info_path().display());
-            return monitor.failed(format!("couldn't write {}: {e}", endpoint::info_path().display()));
+            return eprintln!("fig mcp: can't write {}: {e}", endpoint::info_path().display());
         }
     };
     let config = StreamableHttpServerConfig::default().enforce_origin_validation();

@@ -310,6 +310,15 @@ impl FigApi for LiveApi {
         });
     }
 
+    fn hide_status(&self, extension: &'static str) {
+        let Some(handle) = crate::app::handle() else { return };
+        handle.update_if(move |app, _| {
+            let before = app.extensions.len();
+            app.extensions.retain(|s| s.extension != extension);
+            app.extensions.len() != before
+        });
+    }
+
     fn status(&self) -> Result<Status> {
         on_ui(|app, _| {
             let opening = app.loading.as_ref().map(|l| l.name.clone());
