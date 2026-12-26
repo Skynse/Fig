@@ -250,8 +250,18 @@ pub fn transcribe(
     params.set_print_timestamps(false);
     let mut progress = progress;
     params.set_progress_callback_safe(move |percent: i32| progress(percent as f64 / 100.0));
-    let stop = cancel.clone();
-    params.set_abort_callback_safe(move || stop.load(Ordering::Relaxed));
+    // whisper-rs 0.16's `set_abort_callback_safe` hands its trampoline a pointer of another type than the one it
+    // reads (a boxed `dyn FnMut` read as the closure itself), so the callback answers garbage and whisper aborts the
+    // first time it asks. Ours passes the flag itself, which outlives `full` (it is held below).
+    unsafe extern "C" fn stop_requested(flag: *mut std::ffi::c_void) -> bool {
+        // SAFETY: `flag` is the `AtomicBool` inside `cancel`, alive for the whole `full` call
+        unsafe { (*(flag as *const AtomicBool)).load(Ordering::Relaxed) }
+    }
+    // SAFETY: the callback only reads the flag, and `cancel` keeps it alive until `full` returns
+    unsafe {
+        params.set_abort_callback(Some(stop_requested));
+        params.set_abort_callback_user_data(Arc::as_ptr(&cancel) as *mut std::ffi::c_void);
+    }
     state.full(params, samples)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(CaptionError::Cancelled);
