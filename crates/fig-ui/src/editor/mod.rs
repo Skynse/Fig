@@ -281,10 +281,15 @@ impl Editor {
 
     /// Replaces a media item after background work (a filmstrip, peaks, a proxy) finished with it.
     pub fn update_media(&mut self, asset: MediaAsset) {
-        if let Some(slot) = self.project.media.iter_mut().find(|m| m.id == asset.id) {
-            *slot = asset;
-            self.media_rev += 1;
-            self.ed.notify_media_changed();
+        let was_clean = !self.is_dirty();
+        let Some(slot) = self.project.media.iter_mut().find(|m| m.id == asset.id) else { return };
+        // waveform peaks aren't saved, so opening a project makes them again: that alone mustn't count as a change
+        let saved_same = serde_json::to_value(&*slot).ok() == serde_json::to_value(&asset).ok();
+        *slot = asset;
+        self.media_rev += 1;
+        self.ed.notify_media_changed();
+        if was_clean && saved_same {
+            self.save.saved = self.save_stamp();
         }
     }
 }
