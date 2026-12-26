@@ -9,11 +9,13 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight};
 use fig_fx::Frame;
-use fig_timeline::{Clip, ClipBody, LayerTransform, TextAlign, TextBody, TextStyle, properties, text_words};
+use fig_timeline::{
+    Clip, ClipBody, LayerTransform, PictureShape, ShapeKind, TextAlign, TextBody, TextStyle, properties, text_words,
+};
 use swash::zeno::Command;
 use tiny_skia::{
-    BlendMode, Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Rect,
-    Stroke, Transform,
+    BlendMode, Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pattern, Pixmap, PixmapPaint,
+    Rect, Shader, SpreadMode, Stroke, Transform,
 };
 
 /// Paints a layer onto the canvas once its cache key misses.
@@ -189,6 +191,52 @@ fn place(layout: &LayerTransform, width: usize, height: usize) -> Transform {
     Transform::from_translate((layout.center_x * width as f64) as f32, (layout.center_y * height as f64) as f32)
         .pre_rotate(layout.rotation as f32)
         .pre_scale(layout.scale.max(0.01) as f32, layout.scale.max(0.01) as f32)
+}
+
+/// A frame-sized picture (a video frame) cropped, placed by its layout and cut to its shape, with its border:
+/// transparent around it, premultiplied, frame-sized. `crop` is the insets (left, top, right, bottom) as fractions;
+/// the crop is filled to the picture's box in the same (bilinear) pass that places it.
+pub fn place_picture(
+    picture: &Frame,
+    crop: (f64, f64, f64, f64),
+    layout: &LayerTransform,
+    shape: &PictureShape,
+) -> Option<Frame> {
+    let (w, h) = (picture.width, picture.height);
+    let size = tiny_skia::IntSize::from_wh(w as u32, h as u32)?;
+    let src = Pixmap::from_vec(picture.to_rgba(), size)?;
+    let mut out = Pixmap::new(w as u32, h as u32)?;
+    let (wf, hf) = (w as f32, h as f32);
+    let short = wf.min(hf);
+    let outline = match shape.kind {
+        ShapeKind::Rectangle => PathBuilder::from_rect(Rect::from_xywh(0.0, 0.0, wf, hf)?),
+        ShapeKind::Rounded => rounded_rect(Rect::from_xywh(0.0, 0.0, wf, hf)?, shape.corner as f32 * short)?,
+        ShapeKind::Circle => PathBuilder::from_circle(wf / 2.0, hf / 2.0, short / 2.0)?,
+    };
+    let t = place(layout, w, h).pre_translate(-wf / 2.0, -hf / 2.0);
+    // the crop's box stretched over the picture's
+    let (l, top, r, b) = crop;
+    let kx = (1.0 / (1.0 - l - r).max(0.05)) as f32;
+    let ky = (1.0 / (1.0 - top - b).max(0.05)) as f32;
+    let fill = Transform::from_row(kx, 0.0, 0.0, ky, -(l as f32) * wf * kx, -(top as f32) * hf * ky);
+    let paint = Paint {
+        shader: Pattern::new(src.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, fill),
+        anti_alias: true,
+        ..Default::default()
+    };
+    out.fill_path(&outline, &paint, FillRule::Winding, t, None);
+    if shape.border > 0.0 {
+        // the border's width is of the frame, whatever the picture's scale; it sits on the outline
+        let width = (shape.border * h as f64 / layout.scale.max(0.01)) as f32;
+        let c = shape.border_color;
+        let ring = Paint {
+            shader: Shader::SolidColor(Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8)),
+            anti_alias: true,
+            ..Default::default()
+        };
+        out.stroke_path(&outline, &ring, &Stroke { width, ..Default::default() }, t, None);
+    }
+    Some(to_frame(out))
 }
 
 /// A glyph's outline as a path at its pen position (font outlines run y up; the picture runs y down).
@@ -611,5 +659,31 @@ impl LayerRasterizer {
         }
         c.sizes.insert(key, size);
         size
+    }
+}
+
+#[cfg(test)]
+mod picture_in_picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_circle_keeps_the_middle_and_clears_the_rest() {
+        let picture = Frame::solid(160, 90, 0xFF20A040);
+        let layout = LayerTransform { center_x: 0.75, center_y: 0.5, scale: 0.5, rotation: 0.0 };
+        let shape = PictureShape { kind: ShapeKind::Circle, border: 0.02, border_color: 0xFFFF0000, ..Default::default() };
+        let out = place_picture(&picture, (0.0, 0.0, 0.0, 0.0), &layout, &shape).unwrap();
+        // inside the circle (centre at x 120): the picture, opaque
+        assert_eq!(out.at(120, 45)[3], 255);
+        // left of the picture, and a corner of its box outside the circle: clear
+        assert_eq!(out.at(20, 45)[3], 0);
+        assert_eq!(out.at(102, 25)[3], 0);
+        // on the ring (radius 22.5 at scale 0.5): the border colour, red (BGRA)
+        let ring = out.at(120 + 22, 45);
+        assert!(ring[2] > 200 && ring[1] < 80, "{ring:?}");
+    }
+
+    #[test]
+    fn a_plain_rectangle_is_not_placed() {
+        assert!(PictureShape::default().is_plain());
     }
 }

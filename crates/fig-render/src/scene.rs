@@ -6,7 +6,9 @@ use std::sync::Arc;
 use fig_fx::effects::{self, EffectCall};
 use fig_fx::transitions;
 use fig_fx::{Frame, frame};
-use fig_timeline::{Clip, ClipBody, MediaAsset, ParamMap, Timeline, automation, clip_time, fade};
+use fig_timeline::{
+    Clip, ClipBody, LayerTransform, MediaAsset, ParamMap, PictureShape, Timeline, automation, clip_time, fade, properties,
+};
 
 /// Crop insets from each edge as fractions of the frame (0..1).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -44,6 +46,8 @@ pub struct RenderSource {
     /// A drawn layer (text, a still): premultiplied, its alpha saying where it covers what is below. Decoded video
     /// is opaque.
     pub has_alpha: bool,
+    /// Where a video sits when it doesn't simply fill the frame (picture in picture), and the shape it is cut to.
+    pub placement: Option<(LayerTransform, PictureShape)>,
 }
 
 /// One layer: a single source, or a transition between two. Opacity already includes fades.
@@ -125,12 +129,21 @@ fn picture(
     Some((sources.video(clip, asset, source_sec, span, width, height)?, local))
 }
 
+/// A video's placement at a moment: none while it fills the frame as a plain rectangle.
+fn placement_at(clip: &Clip, local: f64) -> Option<(LayerTransform, PictureShape)> {
+    let video = clip.as_video()?;
+    let t = local.clamp(0.0, (clip.dur_sec - 1e-4).max(0.0));
+    let layout = properties::layout_at(clip, t);
+    (layout != LayerTransform::default() || !video.shape.is_plain()).then_some((layout, video.shape))
+}
+
 fn source_of(clip: &Clip, frame: Arc<Frame>, local: f64) -> RenderSource {
     RenderSource {
         frame,
         effects: effects::resolve_stack(&clip.effects, local),
         crop: crop_at(clip, local),
         has_alpha: is_layer(clip),
+        placement: placement_at(clip, local),
     }
 }
 
@@ -226,22 +239,38 @@ fn prepare(
             None => s.frame.clone(),
         }
     };
+    // a placed video: effects, crop, then laid where it sits and cut to its shape (transparent around it)
+    let placed = |s: &RenderSource| -> Option<Arc<Frame>> {
+        let (layout, shape) = s.placement.as_ref()?;
+        let c = s.crop;
+        crate::layers::place_picture(&with_effects(s), (c.left, c.top, c.right, c.bottom), layout, shape).map(Arc::new)
+    };
+    let finished = |s: &RenderSource| -> (Arc<Frame>, bool) {
+        match placed(s) {
+            Some(f) => (f, true),
+            None => (cropped(with_effects(s), s.crop), s.has_alpha),
+        }
+    };
     if let Some(tx) = &layer.transition
         && let Some(entry) = transitions::find(&tx.type_id)
     {
-        let mut a = cropped(with_effects(src), src.crop);
-        let mut b = cropped(with_effects(&tx.incoming), tx.incoming.crop);
+        let (mut a, a_alpha) = finished(src);
+        let (mut b, b_alpha) = finished(&tx.incoming);
         // a still has real transparency; video beside it must count as fully opaque in the blend
-        let alpha = src.has_alpha || tx.incoming.has_alpha;
-        if alpha && !src.has_alpha {
+        let alpha = a_alpha || b_alpha;
+        if alpha && !a_alpha {
             Arc::make_mut(&mut a).make_opaque();
         }
-        if alpha && !tx.incoming.has_alpha {
+        if alpha && !b_alpha {
             Arc::make_mut(&mut b).make_opaque();
         }
         let blended = entry.blend(&a, &b, tx.progress, &tx.params);
         let out = effects::apply_calls(&blended, &layer.effects).unwrap_or(blended);
         return (Some(Arc::new(out)), alpha, None);
+    }
+    if let Some(pic) = placed(src) {
+        let out = effects::apply_calls(&pic, &layer.effects).map(Arc::new).unwrap_or(pic);
+        return (Some(out), true, None);
     }
     let pic = with_effects(src);
     if !layer.effects.is_empty() && !src.has_alpha {

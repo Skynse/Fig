@@ -11,9 +11,9 @@ use rune::{Color, Cursor, Cx, Drag, El, Phase, Shape, SurfaceFit, Tx, canvas, co
 use crate::app::AppState;
 use crate::commands::Command;
 use crate::editor::Editor;
+use crate::playback::Quality;
 use crate::ui::icons;
 use crate::ui::menu::Item;
-use crate::playback::Quality;
 use crate::ui::theme::{Tokens, font, hex, mono};
 use crate::ui::widgets;
 
@@ -79,11 +79,14 @@ fn well(app: &AppState, e: &Editor, t: &Tokens) -> El {
                 Item::command(s, "Go to start", Command::GoStart),
                 Item::command(s, "Go to end", Command::GoEnd),
                 Item::Separator,
-                Item::new(if overlay { "Hide controls on the preview" } else { "Show controls on the preview" }, |s, _| {
-                    if let Some(e) = s.editor.as_mut() {
-                        e.show_overlay = !e.show_overlay;
-                    }
-                }),
+                Item::new(
+                    if overlay { "Hide controls on the preview" } else { "Show controls on the preview" },
+                    |s, _| {
+                        if let Some(e) = s.editor.as_mut() {
+                            e.show_overlay = !e.show_overlay;
+                        }
+                    },
+                ),
             ];
             crate::ui::menu::open(s, crate::ui::menu::Popup::at(p.x, p.y, items));
         });
@@ -107,7 +110,10 @@ fn well(app: &AppState, e: &Editor, t: &Tokens) -> El {
 /// The selected title's or still's box on the picture, with a corner to scale and a knob to turn it.
 fn gizmo(app: &AppState, e: &Editor, rect: [f32; 4], frame: (u32, u32), t: &Tokens) -> Option<El> {
     let ids = e.ed.selection.selected_clip_ids();
-    let clip = ids.iter().filter_map(|id| e.ed.find_clip(id)).find(|c| c.layout().is_some() && e.playhead >= c.start_sec && e.playhead < c.end_sec())?;
+    let clip = ids
+        .iter()
+        .filter_map(|id| e.ed.find_clip(id))
+        .find(|c| c.layout().is_some() && e.playhead >= c.start_sec && e.playhead < c.end_sec())?;
     let local = e.playhead - clip.start_sec;
     let layout = properties::layout_at(clip, local);
     let size = measure(app, e, clip, frame, local)?;
@@ -135,14 +141,25 @@ fn gizmo(app: &AppState, e: &Editor, rect: [f32; 4], frame: (u32, u32), t: &Toke
                 .fill(Color::WHITE)
                 .border(1.0, t.accent)
                 .cursor(Cursor::Crosshair)
-                .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| drag_handle(s, &id, Handle::Corner, d, tx, rect, [p[0] - 5.0, p[1] - 5.0])),
+                .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                    drag_handle(s, &id, Handle::Corner, d, tx, rect, [p[0] - 5.0, p[1] - 5.0])
+                }),
         );
     }
     let rid = id.clone();
-    layer = layer
-        .child(el().key("gizmo.knob").absolute(knob[0] - 6.0, knob[1] - 6.0).w(12.0).h(12.0).radius(6.0).fill(t.accent).cursor(Cursor::Grab).help("Drag to turn (Shift: 15° steps)").on_drag(
-            move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| drag_handle(s, &rid, Handle::Rotate, d, tx, rect, [knob[0] - 6.0, knob[1] - 6.0]),
-        ));
+    layer = layer.child(
+        el().key("gizmo.knob")
+            .absolute(knob[0] - 6.0, knob[1] - 6.0)
+            .w(12.0)
+            .h(12.0)
+            .radius(6.0)
+            .fill(t.accent)
+            .cursor(Cursor::Grab)
+            .help("Drag to turn (Shift: 15° steps)")
+            .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                drag_handle(s, &rid, Handle::Rotate, d, tx, rect, [knob[0] - 6.0, knob[1] - 6.0])
+            }),
+    );
     // the body moves it (drawn under the handles)
     let (minx, maxx) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
     let (miny, maxy) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
@@ -152,7 +169,9 @@ fn gizmo(app: &AppState, e: &Editor, rect: [f32; 4], frame: (u32, u32), t: &Toke
         .w((maxx - minx).max(4.0))
         .h((maxy - miny).max(4.0))
         .cursor(Cursor::Move)
-        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| drag_handle(s, &id, Handle::Move, d, tx, rect, [minx, miny]));
+        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            drag_handle(s, &id, Handle::Move, d, tx, rect, [minx, miny])
+        });
     Some(el().absolute(0.0, 0.0).w_full().h_full().child(body).child(layer))
 }
 
@@ -217,7 +236,9 @@ fn crop_box(e: &Editor, rect: [f32; 4], t: &Tokens) -> Option<El> {
         }
     }
     // the box: its inside slides the crop over the picture
-    let grab = |sides: Sides, origin: [f32; 2]| move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| drag_crop(s, sides, d, tx, rect, origin);
+    let grab = |sides: Sides, origin: [f32; 2]| {
+        move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| drag_crop(s, sides, d, tx, rect, origin)
+    };
     // keyed: the dims come and go as the crop changes, and a drag must stay with the handle it started on
     layer = layer.child(
         el().key("crop.box")
@@ -250,7 +271,13 @@ fn crop_box(e: &Editor, rect: [f32; 4], t: &Tokens) -> Option<El> {
     ];
     for (i, (hx, hy, sides, cursor)) in handles.into_iter().enumerate() {
         let corner = (sides.left || sides.right) && (sides.top || sides.bottom);
-        let (hw, hh) = if corner { (12.0, 12.0) } else if sides.top || sides.bottom { (22.0, 6.0) } else { (6.0, 22.0) };
+        let (hw, hh) = if corner {
+            (12.0, 12.0)
+        } else if sides.top || sides.bottom {
+            (22.0, 6.0)
+        } else {
+            (6.0, 22.0)
+        };
         layer = layer.child(
             el().key(format!("crop.h{i}"))
                 .absolute(hx - hw / 2.0, hy - hh / 2.0)
@@ -275,7 +302,14 @@ fn crop_box(e: &Editor, rect: [f32; 4], t: &Tokens) -> Option<El> {
                 .absolute(rx, ry)
                 .gap(6.0)
                 .center_y()
-                .child(el().px(9.0).py(4.0).radius(3.0).fill(hex("#151618")).inert().child(text(label).font(font(11.0, 400.0)).color(Color::WHITE)))
+                .child(
+                    el().px(9.0)
+                        .py(4.0)
+                        .radius(3.0)
+                        .fill(hex("#151618"))
+                        .inert()
+                        .child(text(label).font(font(11.0, 400.0)).color(Color::WHITE)),
+                )
                 .child(
                     el().w(52.0)
                         .h(22.0)
@@ -366,6 +400,10 @@ fn drag_crop(s: &mut AppState, sides: Sides, d: &mut Drag, tx: &mut Tx, rect: [f
 }
 
 fn measure(app: &AppState, e: &Editor, clip: &Clip, frame: (u32, u32), local: f64) -> Option<LayerSize> {
+    // a video fills the frame before its layout moves it
+    if clip.as_video().is_some() {
+        return Some(LayerSize { width: frame.0 as f64 / frame.1.max(1) as f64, height: 1.0 });
+    }
     let path = clip.media_id().and_then(|id| e.find_media(id)).map(|m| m.url.clone());
     app.layers.measure(clip, path.as_deref(), frame.0 as usize, frame.1 as usize, local)
 }
@@ -447,7 +485,13 @@ fn drag_handle(s: &mut AppState, id: &str, h: Handle, d: &mut Drag, tx: &mut Tx,
 }
 
 fn small(i: &'static rune::Icon, tip: &str, t: &Tokens) -> El {
-    el().w(28.0).h(28.0).radius(3.0).hover(t.chip_bg).center().help(tip.to_string()).child(icon(i, 14.0).color(t.text_secondary))
+    el().w(28.0)
+        .h(28.0)
+        .radius(3.0)
+        .hover(t.chip_bg)
+        .center()
+        .help(tip.to_string())
+        .child(icon(i, 14.0).color(t.text_secondary))
 }
 
 fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
@@ -461,8 +505,14 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
     let center = row()
         .gap(2.0)
         .center_y()
-        .child(small(&icons::SKIP_BACK, "Go to the start (Home)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoStart, tx)))
-        .child(small(&icons::STEP_BACK, "Previous frame (Left)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameBack, tx)))
+        .child(
+            small(&icons::SKIP_BACK, "Go to the start (Home)", t)
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoStart, tx)),
+        )
+        .child(
+            small(&icons::STEP_BACK, "Previous frame (Left)", t)
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameBack, tx)),
+        )
         .child(
             el().w(30.0)
                 .h(30.0)
@@ -474,8 +524,14 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
                 .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 15.0).color(t.text_primary))
                 .on_press(crate::editor::toggle_play),
         )
-        .child(small(&icons::STEP_FORWARD, "Next frame (Right)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameForward, tx)))
-        .child(small(&icons::SKIP_FORWARD, "Go to the end (End)", t).on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoEnd, tx)))
+        .child(
+            small(&icons::STEP_FORWARD, "Next frame (Right)", t)
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::FrameForward, tx)),
+        )
+        .child(
+            small(&icons::SKIP_FORWARD, "Go to the end (End)", t)
+                .on_press(|s: &mut AppState, tx: &mut Tx| crate::commands::actions::run(s, Command::GoEnd, tx)),
+        )
         .child(
             el().w(28.0)
                 .h(28.0)
@@ -496,8 +552,15 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
                 .radius(3.0)
                 .hover(t.chip_bg)
                 .center()
-                .help(if app.playback.has_sound() { "Mute" } else { "No sound device (install alsa-lib-devel and build with --features audio)" })
-                .child(icon(if e.muted || !app.playback.has_sound() { &icons::VOLUME_X } else { &icons::VOLUME_2 }, 14.0).color(t.text_secondary))
+                .help(if app.playback.has_sound() {
+                    "Mute"
+                } else {
+                    "No sound device (install alsa-lib-devel and build with --features audio)"
+                })
+                .child(
+                    icon(if e.muted || !app.playback.has_sound() { &icons::VOLUME_X } else { &icons::VOLUME_2 }, 14.0)
+                        .color(t.text_secondary),
+                )
                 .on_press(|s: &mut AppState| {
                     if let Some(e) = s.editor.as_mut() {
                         e.muted = !e.muted;
@@ -518,14 +581,16 @@ fn transport(app: &AppState, e: &Editor, t: &Tokens) -> El {
             }),
             t,
         )))
-        .child(widgets::dropdown("preview.quality", quality.label(), t).w(76.0).h(24.0).on_press(|s: &mut AppState| {
-            let current = s.playback.quality();
-            let items = Quality::ALL
-                .iter()
-                .map(|&q| Item::new(q.label(), move |s, _| s.playback.set_quality(q)).checked(q == current))
-                .collect();
-            crate::ui::menu::open_below(s, "preview.quality", items);
-        }));
+        .child(widgets::dropdown("preview.quality", quality.label(), t).w(76.0).h(24.0).on_press(
+            |s: &mut AppState| {
+                let current = s.playback.quality();
+                let items = Quality::ALL
+                    .iter()
+                    .map(|&q| Item::new(q.label(), move |s, _| s.playback.set_quality(q)).checked(q == current))
+                    .collect();
+                crate::ui::menu::open_below(s, "preview.quality", items);
+            },
+        ));
     row()
         .w_full()
         .h(40.0)

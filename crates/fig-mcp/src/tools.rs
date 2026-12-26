@@ -363,6 +363,21 @@ pub struct Export {
     end: Option<f64>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct AddCaptions {
+    /// Listen only from here...
+    start: Option<f64>,
+    /// ...to here (the whole timeline when neither is given).
+    end: Option<f64>,
+    /// How words are grouped: 0 one word at a time, 1 a few words, 2 short phrases (default), 3 full lines.
+    grouping: Option<usize>,
+    /// A language code ("en"), or "auto"; Preferences' when none.
+    language: Option<String>,
+    /// The speech model: tiny, base, small or turbo (larger hears better and takes longer; downloaded once).
+    /// Preferences' when none.
+    model: Option<String>,
+}
+
 // ---- tools
 
 #[tool_router]
@@ -684,6 +699,17 @@ impl FigServer {
     #[tool]
     async fn list_jobs(&self) -> Reply {
         self.call(|api| api.jobs()).await
+    }
+
+    /// Writes captions from what is said on the timeline (speech recognised on this computer) and puts them on a
+    /// new captions track, each a text clip timed word by word; returns the track and the captions. Can take a minute.
+    #[tool]
+    async fn add_captions(&self, Parameters(p): Parameters<AddCaptions>) -> Reply {
+        let range = match (p.start, p.end) {
+            (None, None) => None,
+            (start, end) => Some((start.unwrap_or(0.0), end.unwrap_or(f64::MAX))),
+        };
+        self.call(move |api| api.add_captions(range, p.grouping.unwrap_or(2), p.language, p.model)).await
     }
 
     /// Stops exports that are running; returns how many.

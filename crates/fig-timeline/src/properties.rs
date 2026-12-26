@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use super::automation::{self, keys};
 use super::fade::{self, FadeOf};
 use super::{
-    Clip, ClipBody, CropSide, Facet, LayerTransform, ParamDef, ParamKind, ParamValue, Selectable, TextAlign, TextStyle,
+    Clip, ClipBody, CropSide, Facet, LayerTransform, ParamDef, ParamKind, ParamValue, PictureShape, Selectable,
+    ShapeKind, TextAlign, TextStyle,
 };
 
 pub struct ClipProperty {
@@ -198,6 +199,49 @@ pub fn crop(side: CropSide) -> &'static ClipProperty {
         CropSide::Bottom => &CROP_BOTTOM,
     }
 }
+
+// ---- shape (a video's outline and border) -------------------------------------------------
+
+fn shape(c: &Clip) -> PictureShape {
+    c.as_video().map(|v| v.shape).unwrap_or_default()
+}
+
+fn shape_mut(c: &mut Clip) -> Option<&mut PictureShape> {
+    c.as_video_mut().map(|v| &mut v.shape)
+}
+
+macro_rules! shape_part {
+    ($name:ident, $def:expr, |$s:ident| $get:expr, |$w:ident, $v:ident| $set:expr $(, shown: $shown:expr)?) => {
+        property!($name = ClipProperty {
+            def: $def,
+            facet: Facet::PICTURE,
+            tab: Facet::empty(),
+            group: "Shape",
+            keyable: false,
+            applies_to: is_video,
+            shown: None $(.or(Some($shown)))?,
+            icon: None,
+            get: |c| {
+                let $s = shape(c);
+                $get
+            },
+            set: |c, $v| {
+                if let Some($w) = shape_mut(c) {
+                    $set;
+                }
+            },
+        });
+    };
+}
+
+shape_part!(SHAPE_KIND, choice("shape", "Shape", &ShapeKind::NAMES, 0), |s| ParamValue::Choice(s.kind as i32),
+    |s, v| s.kind = ShapeKind::from_index(v.as_choice()));
+shape_part!(SHAPE_CORNER, number("cornerRadius", "Corner", 0.0, 0.5, 0.12, "{0:P0}"), |s| n(s.corner),
+    |s, v| s.corner = v.as_number().clamp(0.0, 0.5), shown: |c| shape(c).kind == ShapeKind::Rounded);
+shape_part!(SHAPE_BORDER, number("borderWidth", "Border", 0.0, 0.05, 0.0, "{0:P1}"), |s| n(s.border),
+    |s, v| s.border = v.as_number().clamp(0.0, 0.05));
+shape_part!(SHAPE_BORDER_COLOUR, colour("borderColor", "Border colour", 0xFFFFFFFF), |s| ParamValue::Color(s.border_color),
+    |s, v| s.border_color = v.as_color(), shown: |c| shape(c).border > 0.0);
 
 // ---- text -----------------------------------------------------------------------------
 
@@ -525,6 +569,10 @@ static ALL: LazyLock<Vec<&'static ClipProperty>> = LazyLock::new(|| {
         &CROP_RIGHT,
         &CROP_TOP,
         &CROP_BOTTOM,
+        &SHAPE_KIND,
+        &SHAPE_CORNER,
+        &SHAPE_BORDER,
+        &SHAPE_BORDER_COLOUR,
         &LAYOUT_X,
         &LAYOUT_Y,
         &LAYOUT_SCALE,

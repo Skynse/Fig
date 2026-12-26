@@ -2,11 +2,13 @@
 //! matching menu item, inspector control or drag does. Extensions call it from their own threads.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use fig_api::{
-    CatalogEntry, ClipInfo, CommandInfo, EffectInfo, Error, ExportOptions, FigApi, Image, JobInfo, MarkerInfo,
+    CaptionInfo, CaptionsAdded, CatalogEntry, ClipInfo, CommandInfo, EffectInfo, Error, ExportOptions, FigApi, Image,
+    JobInfo, MarkerInfo,
     MediaInfo, ParamInfo, ProjectInfo, Result, Status, TimelineInfo, TrackChange, TrackInfo, TransitionInfo, Value,
 };
 use fig_timeline::{Clip, ClipBody, EffectInstance, Marker, ParamDef, ParamKind, ParamValue, TrackKind, TransitionRef};
@@ -1082,6 +1084,50 @@ impl FigApi for LiveApi {
             }
             Ok(n)
         })
+    }
+
+    fn add_captions(
+        &self,
+        range: Option<(f64, f64)>,
+        grouping: usize,
+        language: Option<String>,
+        model: Option<String>,
+    ) -> Result<CaptionsAdded> {
+        use std::sync::atomic::AtomicBool;
+        let (timeline, media, model_id, preferred_language) = on_ui(|app, _| {
+            let e = editor(app)?;
+            Ok((e.doc().clone(), e.project.media.clone(), app.preferences.captions.model.clone(), app.preferences.captions.language.clone()))
+        })?;
+        let model = match model {
+            Some(id) => fig_captions::find_model(&id).ok_or_else(|| format!("no speech model called {id}"))?,
+            None => fig_captions::find_model(&model_id).unwrap_or(fig_captions::default_model()),
+        };
+        let store = fig_captions::SpeechModels::new(crate::settings::speech_models_dir());
+        let cancel = Arc::new(AtomicBool::new(false));
+        if !store.is_installed(model) {
+            store.download(model, &mut |_| {}, &cancel).map_err(|e| e.to_string())?;
+        }
+        let last = fig_media::export::timeline_end_sec(&timeline);
+        let (start, end) = range.map_or((0.0, last), |(a, b)| (a.max(0.0), b.min(last)));
+        if end <= start {
+            return Err("there's nothing to listen to".to_string().into());
+        }
+        let samples = fig_captions::mix_for_speech(&timeline, &media, start, end - start, &mut |_| {}, &cancel)
+            .map_err(|e| e.to_string())?;
+        let options = fig_captions::TranscribeOptions {
+            language: language.unwrap_or(preferred_language),
+            translate_to_english: false,
+        };
+        let words = fig_captions::transcribe(&samples, &store.path_of(model), &options, start, |_| {}, cancel)
+            .map_err(|e| e.to_string())?;
+        let grouping = fig_timeline::captions::CaptionGrouping::choices()[grouping.min(3)].1;
+        let cues = fig_timeline::captions::group(&words, &grouping);
+        if cues.is_empty() {
+            return Err("no speech was heard".to_string().into());
+        }
+        let captions = cues.iter().map(|c| CaptionInfo { start: c.start_sec, end: c.end_sec, text: c.text.trim().to_string() }).collect();
+        let track_id = with_editor(move |e| Ok(e.ed.add_captions(&cues, None, None)))?;
+        Ok(CaptionsAdded { track_id, captions })
     }
 }
 
