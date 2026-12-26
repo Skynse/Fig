@@ -209,6 +209,21 @@ pub struct Image {
     pub png: Vec<u8>,
 }
 
+/// One caption written from what is said.
+#[derive(Clone, Debug, Serialize)]
+pub struct CaptionInfo {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// Captions put on the timeline: the new track they sit on, and each caption.
+#[derive(Clone, Debug, Serialize)]
+pub struct CaptionsAdded {
+    pub track_id: Option<String>,
+    pub captions: Vec<CaptionInfo>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct JobInfo {
     pub name: String,
@@ -398,6 +413,22 @@ pub trait FigApi: Send + Sync {
     fn jobs(&self) -> Result<Vec<JobInfo>>;
     /// Cancels running exports: the one writing `path`, or all when none. Returns how many.
     fn cancel_export(&self, path: Option<&str>) -> Result<usize>;
+
+    // speech
+    /// Listens to the timeline's sound (all of it, or `range`), writes down what is said word by word on this
+    /// computer, and puts it on a new captions track, grouped as `grouping` (0 one word, 1 a few words, 2 short
+    /// phrases, 3 full lines), with the speech `model` given (tiny, base, small, turbo; Preferences' when none,
+    /// downloaded once). Blocks until done.
+    fn add_captions(
+        &self,
+        range: Option<(f64, f64)>,
+        grouping: usize,
+        language: Option<String>,
+        model: Option<String>,
+    ) -> Result<CaptionsAdded> {
+        let _ = (range, grouping, language, model);
+        Err("captions aren't available here".to_string().into())
+    }
 }
 
 /// Something that plugs into Fig: started with the API once the window is up, and offered the command line first.

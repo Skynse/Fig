@@ -118,6 +118,56 @@ pub struct VideoBody {
     pub crop_t: f64,
     pub crop_r: f64,
     pub crop_b: f64,
+    /// Where the picture sits on the frame (picture in picture); the default fills the frame.
+    pub layout: LayerTransform,
+    /// The outline the picture is cut to, and its border.
+    pub shape: PictureShape,
+}
+
+/// The outline a picture is cut to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum ShapeKind {
+    #[default]
+    Rectangle,
+    Rounded,
+    Circle,
+}
+
+impl ShapeKind {
+    pub const NAMES: [&str; 3] = ["Rectangle", "Rounded", "Circle"];
+
+    pub fn from_index(i: i32) -> ShapeKind {
+        match i {
+            1 => ShapeKind::Rounded,
+            2 => ShapeKind::Circle,
+            _ => ShapeKind::Rectangle,
+        }
+    }
+}
+
+/// A picture's outline and border. `corner` is the rounding as a fraction of the picture's short side (Rounded);
+/// `border` is the border's width as a fraction of the frame height (0 = none). A circle is as wide as the
+/// picture's short side, in its middle.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct PictureShape {
+    pub kind: ShapeKind,
+    pub corner: f64,
+    pub border: f64,
+    pub border_color: u32,
+}
+
+impl Default for PictureShape {
+    fn default() -> Self {
+        PictureShape { kind: ShapeKind::Rectangle, corner: 0.12, border: 0.0, border_color: 0xFFFFFFFF }
+    }
+}
+
+impl PictureShape {
+    /// True when it changes nothing: a plain rectangle without a border.
+    pub fn is_plain(&self) -> bool {
+        self.kind == ShapeKind::Rectangle && self.border <= 0.0
+    }
 }
 
 impl VideoBody {
@@ -433,6 +483,7 @@ impl Clip {
         match &self.body {
             ClipBody::Text(t) => Some(&t.layout),
             ClipBody::Image(i) => Some(&i.layout),
+            ClipBody::Video(v) => Some(&v.layout),
             _ => None,
         }
     }
@@ -441,6 +492,7 @@ impl Clip {
         match &mut self.body {
             ClipBody::Text(t) => Some(&mut t.layout),
             ClipBody::Image(i) => Some(&mut i.layout),
+            ClipBody::Video(v) => Some(&mut v.layout),
             _ => None,
         }
     }
@@ -521,7 +573,14 @@ impl Selectable for Clip {
         match &self.body {
             ClipBody::Video(v) => {
                 let sound = if v.plays_audio { Facet::SOUND } else { Facet::empty() };
-                Facet::PICTURE | Facet::CROP | sound | Facet::FADES | Facet::RETIME | Facet::EFFECTS | Facet::SOURCE
+                Facet::PICTURE
+                    | Facet::CROP
+                    | Facet::LAYOUT
+                    | sound
+                    | Facet::FADES
+                    | Facet::RETIME
+                    | Facet::EFFECTS
+                    | Facet::SOURCE
             }
             ClipBody::Audio(_) => Facet::SOUND | Facet::FADES | Facet::RETIME | Facet::EFFECTS | Facet::SOURCE,
             ClipBody::Text(_) => Facet::TEXT | Facet::PICTURE | Facet::LAYOUT | Facet::FADES | Facet::EFFECTS,
