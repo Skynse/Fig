@@ -107,7 +107,11 @@ impl ProjectStore {
                     name: project.name,
                     updated_at: project.updated_at,
                     media_count: project.media.len(),
-                    thumbnail: project.thumbnail,
+                    // the picture saving last made, even when project.json doesn't name it (or names one that's gone)
+                    thumbnail: project.thumbnail.filter(|t| Path::new(t).exists()).or_else(|| {
+                        let made = dir.join("media.cache").join("project-thumb.jpg");
+                        made.exists().then(|| made.to_string_lossy().into_owned())
+                    }),
                     duration_sec: project.timelines.iter().map(Timeline::duration_sec).fold(0.0, f64::max),
                     folder: dir,
                 })

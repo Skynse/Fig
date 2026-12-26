@@ -1,6 +1,7 @@
 //! Home (`HomeView.axaml`): the projects, as a grid or a list, searched and sorted, with New Project and Import
 //! Project (a .figpck package or an OpenTimelineIO file).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use fig_project::{ProjectStore, ProjectSummary};
@@ -25,11 +26,20 @@ pub struct HomeState {
     pub search: TextEdit,
     pub sort: Sort,
     pub list: bool,
+    /// Projects whose missing card picture has been asked for this run, so each is tried once.
+    tried: HashSet<String>,
 }
 
 impl HomeState {
     pub fn from_store(store: &ProjectStore) -> HomeState {
-        let mut h = HomeState { projects: Vec::new(), thumbs: Vec::new(), search: TextEdit::new(""), sort: Sort::Edited, list: false };
+        let mut h = HomeState {
+            projects: Vec::new(),
+            thumbs: Vec::new(),
+            search: TextEdit::new(""),
+            sort: Sort::Edited,
+            list: false,
+            tried: HashSet::new(),
+        };
         h.reload(store);
         h
     }
@@ -47,6 +57,39 @@ impl HomeState {
                 crate::settings::thumbnail_pixels(&path, 228, 128)
             })
             .collect();
+        self.fill_missing_thumbnails(store);
+    }
+
+    /// Makes the card pictures projects don't have yet (ones last saved before saving made them), in the background,
+    /// into each project's media cache; Home shows them once they're made. project.json is left as it is.
+    fn fill_missing_thumbnails(&mut self, store: &ProjectStore) {
+        let tried = &mut self.tried;
+        let todo: Vec<String> =
+            self.projects.iter().filter(|p| p.thumbnail.is_none() && tried.insert(p.id.clone())).map(|p| p.id.clone()).collect();
+        if todo.is_empty() {
+            return;
+        }
+        let root = store.root().to_path_buf();
+        std::thread::spawn(move || {
+            let store = ProjectStore::new(root);
+            let mut made = false;
+            for id in todo {
+                let Ok(Some(mut project)) = store.load_project(&id) else { continue };
+                let lib = fig_media::library::Library::new(store.cache_directory(&id));
+                made |= lib.update_project_thumbnail(&mut project, crate::editor::THUMB_WIDTH);
+            }
+            if !made {
+                return;
+            }
+            // Home is made before the window (and its handle) at startup
+            for _ in 0..500 {
+                if let Some(handle) = crate::app::handle() {
+                    handle.update(|app, _tx| app.refresh_home());
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
     }
 
     fn visible(&self) -> Vec<usize> {

@@ -190,42 +190,23 @@ impl Library {
     /// The project card's picture: the timeline's first composited frame (the topmost visible video at the earliest
     /// time a video covers), saved and set as the project's thumbnail. False when there is nothing to show.
     pub fn update_project_thumbnail(&self, project: &mut Project, width: u32) -> bool {
-        let Some(timeline) = project.timelines.first() else { return false };
-        let earliest = timeline
-            .tracks
-            .iter()
-            .filter(|t| t.kind == TrackKind::Video && t.visible)
-            .flat_map(|t| &t.clips)
-            .filter(|c| c.enabled && c.as_video().is_some())
-            .map(|c| c.start_sec)
-            .fold(f64::INFINITY, f64::min);
-        if !earliest.is_finite() {
-            return false;
+        self.refresh_project_thumbnail(project, width, None).is_some()
+    }
+
+    /// Makes the card's picture again only when the frame it shows has changed since `last` (a
+    /// [`project_thumbnail_source`] result) or its file is gone, so saving often stays cheap. Returns the frame now
+    /// shown, to pass as `last` next time; None when there is nothing to show or it couldn't be made.
+    pub fn refresh_project_thumbnail(&self, project: &mut Project, width: u32, last: Option<&ThumbSource>) -> Option<ThumbSource> {
+        let source = project_thumbnail_source(project)?;
+        let thumb = self.cache_dir.join("project-thumb.jpg");
+        if last == Some(&source) && thumb.exists() {
+            project.thumbnail = Some(thumb.to_string_lossy().into_owned());
+            return Some(source);
         }
-        for (_, track) in timeline.top_down() {
-            let Some(top) = track
-                .clips
-                .iter()
-                .rev()
-                .find(|c| c.enabled && c.as_video().is_some() && earliest >= c.start_sec && earliest < c.end_sec())
-            else {
-                continue;
-            };
-            let Some(asset) =
-                project.find_media(&top.as_video().unwrap().source_id).filter(|a| !a.url.is_empty() && !a.offline)
-            else {
-                continue;
-            };
-            let src = clip_time::source_at(top, earliest - top.start_sec);
-            let thumb = self.cache_dir.join("project-thumb.jpg");
-            let _ = std::fs::create_dir_all(&self.cache_dir);
-            if artifacts::save_frame_as_jpeg(Path::new(&asset.url), src, &thumb, width).is_ok() {
-                project.thumbnail = Some(thumb.to_string_lossy().into_owned());
-                return true;
-            }
-            return false;
-        }
-        false
+        let _ = std::fs::create_dir_all(&self.cache_dir);
+        artifacts::save_frame_as_jpeg(Path::new(&source.0), source.1, &thumb, width).ok()?;
+        project.thumbnail = Some(thumb.to_string_lossy().into_owned());
+        Some(source)
     }
 
     /// Checks every file on open: is it there, is its stream information current, is its thumbnail there (made again
@@ -363,4 +344,36 @@ pub fn needs_preview_backfill(a: &MediaAsset) -> bool {
         return false;
     }
     (a.kind == MediaKind::Video && needs_filmstrip(a)) || (a.has_audio && a.waveform_peaks.is_none())
+}
+
+/// The frame a project card shows: a video file and the time in it.
+pub type ThumbSource = (String, f64);
+
+/// Which frame the project card shows: the topmost visible video at the earliest time any video covers. Cheap: no
+/// file is read.
+pub fn project_thumbnail_source(project: &Project) -> Option<ThumbSource> {
+    let timeline = project.timelines.first()?;
+    let earliest = timeline
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Video && t.visible)
+        .flat_map(|t| &t.clips)
+        .filter(|c| c.enabled && c.as_video().is_some())
+        .map(|c| c.start_sec)
+        .fold(f64::INFINITY, f64::min);
+    if !earliest.is_finite() {
+        return None;
+    }
+    for (_, track) in timeline.top_down() {
+        let Some(top) =
+            track.clips.iter().rev().find(|c| c.enabled && c.as_video().is_some() && earliest >= c.start_sec && earliest < c.end_sec())
+        else {
+            continue;
+        };
+        let Some(asset) = project.find_media(&top.as_video()?.source_id).filter(|a| !a.url.is_empty() && !a.offline) else {
+            continue;
+        };
+        return Some((asset.url.clone(), clip_time::source_at(top, earliest - top.start_sec)));
+    }
+    None
 }

@@ -245,6 +245,8 @@ impl AppState {
         if let Some(mut e) = self.editor.take()
             && save && e.is_dirty() {
                 e.commit_to_project();
+                let lib = fig_media::library::Library::new(self.store.cache_directory(&e.id));
+                lib.refresh_project_thumbnail(&mut e.project, crate::editor::THUMB_WIDTH, e.save.thumb.as_ref());
                 let _ = self.store.save_project(&mut e.project);
             }
         self.dialog = None;

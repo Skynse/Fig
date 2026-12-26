@@ -113,6 +113,8 @@ pub struct SaveState {
     pub changed_at: Option<Instant>,
     pub saving: bool,
     pub failed: bool,
+    /// The frame the project card last showed, so a save makes the picture again only when that changes.
+    pub thumb: Option<fig_media::library::ThumbSource>,
 }
 
 impl SaveState {
@@ -164,7 +166,7 @@ impl Editor {
             graph: None,
             graphs,
             media_rev: 1,
-            save: SaveState { saved: (0, 1, 0), changed_at: None, saving: false, failed: false },
+            save: SaveState { saved: (0, 1, 0), changed_at: None, saving: false, failed: false, thumb: None },
             hint: None,
             lanes: std::cell::RefCell::new(None),
             show_overlay: true,
@@ -450,6 +452,9 @@ pub fn tick(app: &mut AppState) -> bool {
     e.tl.scroll != scroll
 }
 
+/// The project card picture's width: twice the card's, for sharp HiDPI.
+pub const THUMB_WIDTH: u32 = 456;
+
 /// Saves when there are changes and the autosave delay has passed since the last one.
 pub fn autosave(app: &mut AppState) {
     let delay = app.preferences.general.autosave_seconds.max(0.2);
@@ -466,24 +471,34 @@ pub fn autosave(app: &mut AppState) {
     save_now(app);
 }
 
-/// Saves on a background thread; the title bar shows the result.
+/// Saves on a background thread (making the project card's picture again if its frame changed); the title bar shows
+/// the result.
 pub fn save_now(app: &mut AppState) {
     let store_root = app.store.root().to_path_buf();
     let Some(e) = app.editor.as_mut() else { return };
     e.commit_to_project();
     let mut project = e.project.clone();
     let stamp = e.save_stamp();
+    let cache = app.store.cache_directory(&e.id);
+    let last = e.save.thumb.clone();
     e.save.saving = true;
     e.save.changed_at = None;
     crate::app::spawn(
         move || {
+            let thumb = fig_media::library::Library::new(cache).refresh_project_thumbnail(&mut project, THUMB_WIDTH, last.as_ref());
             let store = fig_project::ProjectStore::new(store_root);
             let result = store.save_project(&mut project).map_err(|err| err.to_string());
-            (result, project.updated_at)
+            (result, project.updated_at, thumb, project.thumbnail)
         },
-        move |app, (result, updated)| {
-            let Some(e) = app.editor.as_mut() else { return };
+        move |app, (result, updated, thumb, thumbnail)| {
+            let Some(e) = app.editor.as_mut() else {
+                // left for Home while saving: show the new picture there
+                app.refresh_home();
+                return;
+            };
             e.save.saving = false;
+            e.save.thumb = thumb;
+            e.project.thumbnail = thumbnail;
             match result {
                 Ok(()) => {
                     e.save.saved = stamp;
