@@ -243,8 +243,7 @@ impl AppState {
             self.playback.pause();
         }
         if let Some(mut e) = self.editor.take()
-            && save && e.is_dirty() {
-                e.commit_to_project();
+            && save && e.has_unsaved_changes() {
                 let lib = fig_media::library::Library::new(self.store.cache_directory(&e.id));
                 lib.refresh_project_thumbnail(&mut e.project, crate::editor::THUMB_WIDTH, e.save.thumb.as_ref());
                 let _ = self.store.save_project(&mut e.project);
@@ -260,7 +259,7 @@ impl AppState {
 
     /// Closes the project (and, `quit`, the app), asking about unsaved changes as the C# `CloseProjectAsync` does.
     pub fn leave_project(&mut self, quit: bool, tx: &mut Tx) {
-        let dirty = self.editor.as_ref().is_some_and(|e| e.is_dirty());
+        let dirty = self.editor.as_mut().is_some_and(|e| e.has_unsaved_changes());
         if !dirty || !self.preferences.general.ask_before_closing_unsaved {
             return self.finish_leaving(true, quit, tx);
         }

@@ -115,6 +115,19 @@ pub struct SaveState {
     pub failed: bool,
     /// The frame the project card last showed, so a save makes the picture again only when that changes.
     pub thumb: Option<fig_media::library::ThumbSource>,
+    /// What the project file holds (as [`saved_content`] reads it): a save that would write the same is skipped, so
+    /// opening a project (which remakes previews and checks files) never saves it on its own.
+    pub content: Option<std::sync::Arc<serde_json::Value>>,
+}
+
+/// A project as saving would write it, less what changes on every save (the time and the card picture).
+pub fn saved_content(project: &Project) -> Option<serde_json::Value> {
+    let mut v = serde_json::to_value(project).ok()?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("UpdatedAt");
+        o.remove("Thumbnail");
+    }
+    Some(v)
 }
 
 impl SaveState {
@@ -144,7 +157,7 @@ impl Editor {
         tl.heights = crate::timeline::geometry::Heights::from_saved(&project.track_heights);
         let mut ed = TimelineEditor::with_undo_steps(doc, prefs.editing.undo_steps.max(10) as usize);
         ed.snap.magnetic = prefs.editing.snap;
-        Editor {
+        let mut e = Editor {
             id,
             folder,
             project,
@@ -166,7 +179,7 @@ impl Editor {
             graph: None,
             graphs,
             media_rev: 1,
-            save: SaveState { saved: (0, 1, 0), changed_at: None, saving: false, failed: false, thumb: None },
+            save: SaveState { saved: (0, 1, 0), changed_at: None, saving: false, failed: false, thumb: None, content: None },
             hint: None,
             lanes: std::cell::RefCell::new(None),
             show_overlay: true,
@@ -174,7 +187,10 @@ impl Editor {
             views: Vec::new(),
             live_playhead: rune::Live::new([0.0, 0.0]),
             live_time: rune::LiveText::new("00:00:00:00"),
-        }
+        };
+        e.commit_to_project();
+        e.save.content = saved_content(&e.project).map(std::sync::Arc::new);
+        e
     }
 
     pub fn doc(&self) -> &Timeline {
@@ -209,6 +225,16 @@ impl Editor {
 
     pub fn is_dirty(&self) -> bool {
         self.save.saved != self.save_stamp()
+    }
+
+    /// Whether the project file would change if saved now: [`is_dirty`](Self::is_dirty), checked against what the file
+    /// holds. Commits the timeline to the project first.
+    pub fn has_unsaved_changes(&mut self) -> bool {
+        if !self.is_dirty() {
+            return false;
+        }
+        self.commit_to_project();
+        self.save.content.is_none() || saved_content(&self.project).as_ref() != self.save.content.as_deref()
     }
 
     /// Changes whenever something that is saved changes.
@@ -281,11 +307,10 @@ impl Editor {
 
     /// Replaces a media item after background work (a filmstrip, peaks, a proxy) finished with it.
     pub fn update_media(&mut self, asset: MediaAsset) {
-        if let Some(slot) = self.project.media.iter_mut().find(|m| m.id == asset.id) {
-            *slot = asset;
-            self.media_rev += 1;
-            self.ed.notify_media_changed();
-        }
+        let Some(slot) = self.project.media.iter_mut().find(|m| m.id == asset.id) else { return };
+        *slot = asset;
+        self.media_rev += 1;
+        self.ed.notify_media_changed();
     }
 }
 
@@ -481,16 +506,23 @@ pub fn save_now(app: &mut AppState) {
     let stamp = e.save_stamp();
     let cache = app.store.cache_directory(&e.id);
     let last = e.save.thumb.clone();
+    let before = e.save.content.clone();
     e.save.saving = true;
     e.save.changed_at = None;
     crate::app::spawn(
         move || {
+            let content = saved_content(&project).map(std::sync::Arc::new);
+            if content.is_some() && content == before {
+                // nothing the file holds changed (previews remade, a no-op edit): leave it, and its Last edited, alone
+                return (Ok(()), project.updated_at, last, project.thumbnail, content);
+            }
             let thumb = fig_media::library::Library::new(cache).refresh_project_thumbnail(&mut project, THUMB_WIDTH, last.as_ref());
             let store = fig_project::ProjectStore::new(store_root);
             let result = store.save_project(&mut project).map_err(|err| err.to_string());
-            (result, project.updated_at, thumb, project.thumbnail)
+            let content = if result.is_ok() { content } else { before };
+            (result, project.updated_at, thumb, project.thumbnail, content)
         },
-        move |app, (result, updated, thumb, thumbnail)| {
+        move |app, (result, updated, thumb, thumbnail, content)| {
             let Some(e) = app.editor.as_mut() else {
                 // left for Home while saving: show the new picture there
                 app.refresh_home();
@@ -498,6 +530,7 @@ pub fn save_now(app: &mut AppState) {
             };
             e.save.saving = false;
             e.save.thumb = thumb;
+            e.save.content = content;
             e.project.thumbnail = thumbnail;
             match result {
                 Ok(()) => {
